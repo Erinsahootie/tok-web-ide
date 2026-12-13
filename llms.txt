@@ -1,0 +1,21 @@
+# Tok Web IDE
+
+> Browser IDE for Tok, the token-efficient language designed for
+> an AI author. One self-contained HTML file, runs offline, no
+> install. Pluto colours, less is better, no menu bar. MIT.
+
+Open `index.html` in any browser (computer; on iPad use the live
+Space version — Files preview runs no JavaScript). Editor with
+highlighting, six built-in examples, real in-page execution
+(JS Tok interpreter, defined wrapping overflow, same trap
+messages as tokc), source-annotated RISC-V/x86-64 assembly view
+(optimised / --no-opt), token counter, `!io` badges, open/save.
+
+Files: `index.html` is generated — edit `tok-engine.js` +
+`template.html`, rebuild with `python3 build.py` (needs sibling
+`../tok-lang` for examples). Test: `node test-engine.js`.
+
+Tok language, books, and AI tools (tokpack/tokindex/tokdigest +
+MCP server): https://github.com/Erinsahootie/tok-lang and
+https://github.com/Erinsahootie/tok-tools — read
+tok-lang/book/Tok-for-AI.md before writing Tok.

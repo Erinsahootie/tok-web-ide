@@ -43,8 +43,44 @@ font-size:12.5px;color:#ccc;flex-wrap:wrap}
 .badge{background:var(--hover);border-radius:10px;padding:1px 8px;color:#ddd}
 .badge b{color:#ff9d5c}
 button,select{min-height:36px}
+#aiBtn.on{background:var(--accent);border-color:var(--accent);font-weight:700}
+#aiPanel{display:none;width:370px;flex:0 0 370px;flex-direction:column;min-height:0;
+background:var(--panel);border-left:1px solid var(--line)}
+#aiPanel.open{display:flex}
+#aiHead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+#aiHead b{flex:1}
+#aiSettings{display:none;padding:10px;border-bottom:1px solid var(--line);flex-direction:column;gap:8px}
+#aiSettings.open{display:flex}
+#aiSettings label{font-size:12px;color:var(--sec);display:flex;flex-direction:column;gap:3px}
+#aiSettings input,#aiSettings select{background:var(--base);color:#fff;border:1px solid #555;
+border-radius:6px;padding:7px 9px;font:inherit;min-height:36px}
+.note{font-size:12px;color:#bbb;line-height:1.4}
+#aiStatus{font-size:12.5px;color:var(--sec)}
+#aiActions{display:flex;gap:6px;padding:8px 10px 0;flex-wrap:wrap}
+#aiActions button{padding:5px 10px}
+#aiLog{flex:1;min-height:80px;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.msg{white-space:pre-wrap;word-break:break-word;border-radius:8px;padding:8px 10px;
+font-size:13.5px;line-height:1.45}
+.msg.user{background:var(--hover);align-self:flex-end;max-width:92%}
+.msg.ai{background:var(--base);border:1px solid #3a3a3a;align-self:stretch}
+.msg.err{background:#4a2626;color:#ffd7d7;align-self:stretch}
+.msg.sys{color:var(--sec);align-self:stretch;padding:2px 2px}
+#aiProposal{display:none;border-top:1px solid var(--line);padding:8px 10px;flex-direction:column;gap:6px}
+#aiProposal.open{display:flex}
+#aiProposal .row{display:flex;gap:6px;flex-wrap:wrap}
+#aiPropCode{margin:0;max-height:260px;overflow:auto;background:#1e1e1e;border:1px solid #3a3a3a;
+border-radius:6px;padding:8px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+#aiPropCode .add{color:#9fd49f}#aiPropCode .del{color:#ff8a8a}#aiPropCode .same{color:#ccc}
+#aiInputRow{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line);align-items:flex-end}
+#aiInput{flex:1;background:var(--base);color:#fff;border:1px solid #555;border-radius:6px;
+padding:8px;font:inherit;resize:vertical;min-height:40px;max-height:130px}
+#aiSend{background:var(--accent);border-color:var(--accent);font-weight:700}
+#fixRow{display:none;padding:6px 10px;background:#33261e;border-top:1px solid var(--line)}
+#fixRow.open{display:block}
+#fixBtn{background:var(--accent);border-color:var(--accent);font-weight:700}
 @media(pointer:coarse){#hl,#code{font-size:16px}#gutter{font-size:16px}}
-@media(max-width:820px){main{flex-direction:column}#left{border-right:0;border-bottom:1px solid var(--line);flex:1.1}}
+@media(max-width:820px){main{flex-direction:column}#left{border-right:0;border-bottom:1px solid var(--line);flex:1.1}
+#aiPanel{width:auto;flex:0 0 55%;border-left:0;border-top:1px solid var(--line)}}
 </style></head><body>
 <div id="app">
 <header>
@@ -54,6 +90,7 @@ button,select{min-height:36px}
   <button id="openBtn">Open .tok</button>
   <input type="file" id="file" accept=".tok,text/plain" hidden>
   <button id="saveBtn">Save .tok</button>
+  <button id="aiBtn" aria-expanded="false">✦ AI</button>
   <div class="spacer"></div>
   <select id="target" aria-label="Assembly target">
     <option value="x86_64">x86-64</option><option value="riscv">RISC-V</option></select>
@@ -71,19 +108,69 @@ button,select{min-height:36px}
     <div class="paneLabel">Assembly — generated in your browser, source line above each block</div>
     <pre id="asm"></pre>
     <div class="paneLabel">Output</div>
+    <div id="fixRow"><button id="fixBtn">Fix with AI</button>
+    <span class="note">Sends this code + the error to your AI provider (or local Ollama).</span></div>
     <pre id="out"><span class="dim">Press Run. Tok runs here in the page — same semantics as tokc.
 Host builtins (readfile/writefile/argv) fail in a defined way in the browser, like bare metal.</span></pre>
   </section>
+  <aside id="aiPanel" aria-label="AI assistant">
+    <div id="aiHead"><b>AI assistant</b>
+      <button id="aiSettingsBtn">Settings</button>
+      <button id="aiClose" aria-label="Close AI panel">×</button></div>
+    <div id="aiSettings">
+      <label>Provider
+        <select id="aiProvider">
+          <option value="anthropic">Anthropic Claude (your API key)</option>
+          <option value="openai">OpenAI-compatible (your API key)</option>
+          <option value="ollama">Ollama (local, no key)</option>
+        </select></label>
+      <label>Model <input id="aiModel" autocomplete="off" spellcheck="false"></label>
+      <label><span id="aiEndpointLabel">Endpoint</span>
+        <input id="aiEndpoint" autocomplete="off" spellcheck="false"></label>
+      <label id="aiKeyRow">API key
+        <input id="aiKey" type="password" autocomplete="off" spellcheck="false"
+          placeholder="sk-…"></label>
+      <div class="note">Your key is kept only in this browser's localStorage —
+      never in this file, never in a saved .tok (Save .tok saves code only).
+      Code you send goes to the provider you pick; with Ollama it stays on
+      this computer. Anyone with access to this browser profile could read
+      the stored key, so use a key you can revoke.</div>
+      <div><button id="aiSaveSettings">Save settings</button></div>
+      <div id="aiStatus"></div>
+    </div>
+    <div id="aiActions">
+      <button id="aiGenerate">Generate</button>
+      <button id="aiExplain">Explain code</button>
+      <button id="aiExplainAsm">Explain assembly</button>
+    </div>
+    <div id="aiLog"></div>
+    <div id="aiProposal">
+      <div id="aiPropLabel" class="note"></div>
+      <pre id="aiPropCode"></pre>
+      <div class="row">
+        <button id="aiInsert">Insert at cursor</button>
+        <button id="aiReplace">Replace all</button>
+        <button id="aiDismiss">Dismiss</button>
+      </div>
+    </div>
+    <div id="aiInputRow">
+      <textarea id="aiInput" rows="2"
+        placeholder="Ask about Tok, or describe code then press Generate…"></textarea>
+      <button id="aiStop" hidden>Stop</button>
+      <button id="aiSend">Send</button>
+    </div>
+  </aside>
 </main>
 <footer><span id="tokens"></span><span id="fns"></span><span class="spacer"></span>
 <span>Pluto colours · less is better</span></footer>
 </div>
 <script>/*__ENGINE__*/</script>
+<script>/*__AI__*/</script>
 <script>
 const EXAMPLES=/*__EXAMPLES__*/;
 const $=id=>document.getElementById(id);
 const code=$('code'),hl=$('hl'),gutter=$('gutter'),out=$('out'),asm=$('asm');
-let errLine=0,currentName='fib.tok';
+let errLine=0,currentName='fib.tok',lastError='';
 const sel=$('examples');
 for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
 sel.value='fib';
@@ -127,16 +214,22 @@ sel.addEventListener('change',()=>load(sel.value));
 $('target').addEventListener('change',refresh);
 $('opt').addEventListener('change',refresh);
 function run(){
-  errLine=0;
+  errLine=0;lastError='';$('fixRow').classList.remove('open');
   try{
     const t0=performance.now();
     const r=TokEngine.run(code.value);
     const ms=(performance.now()-t0).toFixed(1);
     out.innerHTML=esc(r.out)+'<span class="dim">[exit '+r.exit+' · '+ms+' ms in browser]</span>';
     if(r.line){errLine=r.line;refresh();}
+    if(r.exit!==0||/trap:/.test(r.out)){
+      lastError=r.out.trim()+' [exit '+r.exit+(r.line?', line '+r.line:'')+']';
+      $('fixRow').classList.add('open');
+    }
   }catch(e){
     errLine=e.line||0;
-    out.innerHTML='<span class="err">line '+(e.line||'?')+': '+esc(e.message)+'</span>';
+    lastError='line '+(e.line||'?')+': '+e.message;
+    out.innerHTML='<span class="err">'+esc(lastError)+'</span>';
+    $('fixRow').classList.add('open');
     refresh();
   }
 }
@@ -149,5 +242,211 @@ $('openBtn').addEventListener('click',()=>$('file').click());
 $('file').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;
   currentName=f.name;code.value=await f.text();errLine=0;refresh();});
+// ---- AI panel ----
+const AI_STORE='tok-ai-settings-v1';
+let aiStore={provider:'anthropic',byProvider:{}};
+try{const raw=localStorage.getItem(AI_STORE);if(raw)aiStore=JSON.parse(raw);}catch(e){}
+if(!aiStore.byProvider)aiStore.byProvider={};
+let aiCurrent=TokAI.PROVIDERS[aiStore.provider]?aiStore.provider:'anthropic';
+let aiHistory=[],aiProposal=null,aiMode='chat',aiBusy=false,aiAbort=null,aiWelcomed=false;
+function aiFormSettings(){
+  return TokAI.normalizeSettings({provider:aiCurrent,model:$('aiModel').value,
+    endpoint:$('aiEndpoint').value,apiKey:$('aiKey').value});
+}
+function aiFillForm(){
+  const saved=aiStore.byProvider[aiCurrent]||{};
+  const s=TokAI.normalizeSettings(Object.assign({provider:aiCurrent},saved));
+  $('aiProvider').value=aiCurrent;$('aiModel').value=s.model;
+  $('aiEndpoint').value=s.endpoint;$('aiKey').value=s.apiKey;
+  $('aiKeyRow').style.display=TokAI.PROVIDERS[aiCurrent].needsKey?'':'none';
+  $('aiEndpointLabel').textContent=aiCurrent==='anthropic'?'Endpoint (Messages API URL)'
+    :aiCurrent==='openai'?'Base URL (/chat/completions is added)'
+    :'Ollama address (/api/chat is added)';
+  aiUpdateStatus();
+}
+function aiUpdateStatus(){
+  const s=aiFormSettings(),errs=TokAI.validateSettings(s);
+  $('aiStatus').textContent=errs.length?errs[0]
+    :'Ready: '+TokAI.PROVIDERS[s.provider].label+' · '+s.model+' · '+s.endpoint;
+}
+function aiSaveSettings(){
+  const s=aiFormSettings();
+  aiStore.provider=aiCurrent;
+  aiStore.byProvider[aiCurrent]={model:s.model,endpoint:s.endpoint,apiKey:s.apiKey};
+  try{localStorage.setItem(AI_STORE,JSON.stringify(aiStore));}catch(e){
+    aiMsg('err','Settings could not be saved in this browser (localStorage blocked); they apply until you close the page.');}
+  aiFillForm();
+}
+function aiMsg(kind,text){
+  const d=document.createElement('div');d.className='msg '+kind;d.textContent=text;
+  $('aiLog').appendChild(d);$('aiLog').scrollTop=$('aiLog').scrollHeight;return d;
+}
+function aiOpen(open){
+  $('aiPanel').classList.toggle('open',open);
+  $('aiBtn').classList.toggle('on',open);
+  $('aiBtn').setAttribute('aria-expanded',open?'true':'false');
+  if(open&&!aiWelcomed){
+    aiWelcomed=true;
+    if(TokAI.isConfigured(aiFormSettings())){
+      aiMsg('sys','Ask about Tok, Generate a program, Explain the code or assembly. '+
+        'After a failed Run, “Fix with AI” proposes a corrected file for you to accept or reject.');
+    }else{
+      $('aiSettings').classList.add('open');
+      aiMsg('sys','No AI set up yet — the IDE works fully without it. To use AI, either '+
+        'paste your own Anthropic or OpenAI-compatible API key above (kept only in this '+
+        'browser), or pick Ollama and run a local model (ollama serve, then ollama pull '+
+        TokAI.PROVIDERS.ollama.model+') so code never leaves this computer.');
+    }
+  }
+  if(open)$('aiInput').focus();
+}
+$('aiBtn').addEventListener('click',()=>aiOpen(!$('aiPanel').classList.contains('open')));
+$('aiClose').addEventListener('click',()=>aiOpen(false));
+$('aiSettingsBtn').addEventListener('click',()=>$('aiSettings').classList.toggle('open'));
+$('aiProvider').addEventListener('change',e=>{
+  const s=aiFormSettings();
+  aiStore.byProvider[aiCurrent]={model:s.model,endpoint:s.endpoint,apiKey:s.apiKey};
+  aiCurrent=e.target.value;aiFillForm();});
+for(const id of ['aiModel','aiEndpoint','aiKey'])
+  $(id).addEventListener('input',aiUpdateStatus);
+$('aiSaveSettings').addEventListener('click',()=>{
+  aiSaveSettings();
+  aiMsg('sys',TokAI.isConfigured(aiFormSettings())
+    ?'Settings saved in this browser. Ready.':'Settings saved, but setup is not complete yet.');
+});
+function aiSetBusy(busy){
+  aiBusy=busy;
+  for(const id of ['aiSend','aiGenerate','aiExplain','aiExplainAsm','fixBtn'])
+    $(id).disabled=busy;
+  $('aiStop').hidden=!busy;
+}
+$('aiStop').addEventListener('click',()=>{if(aiAbort)aiAbort.abort();});
+async function aiAsk(messages,userText){
+  const s=aiFormSettings();
+  if(!TokAI.isConfigured(s)){
+    aiOpen(true);$('aiSettings').classList.add('open');
+    aiMsg('err',TokAI.validateSettings(s)[0]+' The IDE itself needs no AI.');
+    return null;
+  }
+  aiSaveSettings();
+  if(userText)aiMsg('user',userText);
+  const bubble=aiMsg('ai','Thinking…');
+  aiAbort=new AbortController();aiSetBusy(true);
+  try{
+    const full=await TokAI.chat(s,messages,{signal:aiAbort.signal,
+      onDelta:(d,soFar)=>{bubble.textContent=soFar;
+        $('aiLog').scrollTop=$('aiLog').scrollHeight;}});
+    bubble.textContent=full;
+    return full;
+  }catch(e){
+    bubble.className='msg '+(e.message==='Stopped.'?'sys':'err');
+    bubble.textContent=e.message;
+    return null;
+  }finally{aiSetBusy(false);aiAbort=null;}
+}
+function aiShowProposal(mode,codeText){
+  aiProposal={mode,code:codeText};
+  $('aiProposal').classList.add('open');
+  const pre=$('aiPropCode');pre.innerHTML='';
+  if(mode==='fix'){
+    $('aiPropLabel').textContent='Proposed fix — diff against your current file. Nothing changes until you accept.';
+    $('aiInsert').style.display='none';
+    $('aiReplace').textContent='Accept replacement';
+    $('aiDismiss').textContent='Reject';
+    const lines=TokAI.diffLines(code.value,codeText).slice(0,600);
+    for(const l of lines){
+      const span=document.createElement('span');span.className=l.type;
+      span.textContent=(l.type==='add'?'+ ':l.type==='del'?'- ':'  ')+l.text+'\n';
+      pre.appendChild(span);
+    }
+  }else{
+    $('aiPropLabel').textContent='Generated Tok — preview only. Insert it or replace the file; nothing is overwritten silently.';
+    $('aiInsert').style.display='';
+    $('aiReplace').textContent='Replace all';
+    $('aiDismiss').textContent='Dismiss';
+    pre.textContent=codeText;
+  }
+  $('aiProposal').scrollIntoView({block:'nearest'});
+}
+function aiHideProposal(){aiProposal=null;$('aiProposal').classList.remove('open');}
+function aiApplyEdit(start,end,text){
+  code.focus();code.setSelectionRange(start,end);
+  let ok=false;
+  try{ok=document.execCommand('insertText',false,text);}catch(e){}
+  if(!ok)code.setRangeText(text,start,end,'end');
+  errLine=0;code.dispatchEvent(new Event('input'));
+}
+$('aiInsert').addEventListener('click',()=>{
+  if(!aiProposal)return;
+  const s=code.selectionStart,e=code.selectionEnd;
+  const edit=TokAI.applyInsert(code.value,aiProposal.code,s,e);
+  aiApplyEdit(s,e,edit.inserted);aiHideProposal();
+  aiMsg('sys','Inserted at the cursor. Check it, then Run. (Editor undo: Ctrl/Cmd+Z in most browsers.)');
+});
+$('aiReplace').addEventListener('click',()=>{
+  if(!aiProposal)return;
+  const edit=TokAI.applyReplaceAll(code.value,aiProposal.code);
+  aiApplyEdit(0,code.value.length,edit.inserted);aiHideProposal();
+  $('fixRow').classList.remove('open');
+  aiMsg('sys','File replaced. Check it, then Run. (Editor undo: Ctrl/Cmd+Z in most browsers.)');
+});
+$('aiDismiss').addEventListener('click',()=>{
+  aiHideProposal();aiMsg('sys','Proposal dismissed; your code is unchanged.');});
+async function aiGenerate(){
+  const desc=$('aiInput').value.trim();
+  if(!desc){
+    aiMode='generate';aiOpen(true);
+    $('aiInput').placeholder='Describe the Tok program to generate, then Send…';
+    $('aiInput').focus();
+    aiMsg('sys','Describe the program in the box below, then press Send.');
+    return;
+  }
+  $('aiInput').value='';aiMode='chat';
+  $('aiInput').placeholder='Ask about Tok, or describe code then press Generate…';
+  const full=await aiAsk(TokAI.generatePrompt(desc,code.value),'Generate: '+desc);
+  if(full==null)return;
+  const codeText=TokAI.extractCode(full);
+  if(codeText)aiShowProposal('generate',codeText);
+  else aiMsg('err','The reply had no Tok code block to insert. Try describing it again.');
+}
+async function aiChatSend(){
+  const q=$('aiInput').value.trim();if(!q)return;
+  $('aiInput').value='';
+  const messages=aiHistory.concat(TokAI.askPrompt(q,code.value));
+  const full=await aiAsk(messages,q);
+  if(full!=null){
+    aiHistory.push({role:'user',content:q},{role:'assistant',content:full});
+    aiHistory=aiHistory.slice(-12);
+  }
+}
+$('aiGenerate').addEventListener('click',()=>{if(!aiBusy)aiGenerate();});
+$('aiSend').addEventListener('click',()=>{
+  if(aiBusy)return;
+  if(aiMode==='generate')aiGenerate();else aiChatSend();});
+$('aiInput').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();
+    if(!aiBusy){if(aiMode==='generate')aiGenerate();else aiChatSend();}}});
+$('aiExplain').addEventListener('click',async()=>{
+  if(aiBusy)return;aiOpen(true);
+  const selText=code.value.slice(code.selectionStart,code.selectionEnd);
+  const isSel=selText.trim().length>0;
+  await aiAsk(TokAI.explainPrompt(isSel?selText:code.value,isSel),
+    isSel?'Explain the selection':'Explain this file');
+});
+$('aiExplainAsm').addEventListener('click',async()=>{
+  if(aiBusy)return;aiOpen(true);
+  await aiAsk(TokAI.explainAsmPrompt(code.value,asm.textContent,
+    $('target').value==='riscv'?'RISC-V':'x86-64'),'Explain the assembly');
+});
+$('fixBtn').addEventListener('click',async()=>{
+  if(aiBusy)return;aiOpen(true);
+  const full=await aiAsk(TokAI.fixPrompt(code.value,lastError||'unknown error'),
+    'Fix this error: '+(lastError||'unknown error'));
+  if(full==null)return;
+  const codeText=TokAI.extractCode(full);
+  if(codeText)aiShowProposal('fix',codeText);
+  else aiMsg('err','The reply had no complete Tok program to accept. Your code is unchanged.');
+});
+aiFillForm();
 load('fib');
 </script></body></html>

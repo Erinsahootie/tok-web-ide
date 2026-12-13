@@ -27,6 +27,47 @@ is for a computer.)
   differ in optimisation detail.
 - Token counter and per-function `!io` badges in the status bar
 - Open and save `.tok` files
+- **AI panel** (✦ AI button, hidden until opened) — chat/ask, Generate
+  (describe → Tok, previewed, then Insert at cursor / Replace all —
+  never a silent overwrite), Explain code/selection, Explain assembly,
+  and **Fix with AI** after a failed Run (proposed replacement shown as
+  a line diff; Accept / Reject). Replies stream in where the provider
+  supports it. The system prompt is a condensed `Tok-for-AI.md`, so the
+  model is told the implemented subset and its quirks. Insert/replace
+  go through the editor's `insertText` path, so Ctrl/Cmd+Z undo works
+  in most browsers (a `setRangeText` fallback covers the rest).
+
+## AI setup (optional — the IDE works fully without it)
+
+Bring your own key, or run a model locally. Open ✦ AI → Settings:
+
+- **Anthropic Claude** — paste your Anthropic API key. Called directly
+  from the browser (Messages API, with Anthropic's
+  direct-browser-access header). Default model `claude-sonnet-4-5`,
+  editable.
+- **OpenAI-compatible** — paste a key and set the base URL
+  (`/chat/completions` is added); default `https://api.openai.com/v1`,
+  model `gpt-4o-mini`. Works with OpenAI and compatible gateways —
+  but some proxies block browser calls (CORS); Anthropic and OpenAI
+  allow them. A CORS block shows up as a plain "could not reach"
+  message, not a hang.
+- **Ollama (local, no key)** — run `ollama serve`, pull a model
+  (`ollama pull qwen2.5-coder`, the default), endpoint defaults to
+  `http://localhost:11434`. If this page is served from a website
+  rather than opened as a file/localhost, Ollama needs
+  `OLLAMA_ORIGINS` set to allow that origin, then a restart.
+
+Privacy: your key is stored only in this browser's `localStorage` —
+never in `index.html`, never in the repo, and **Save .tok saves code
+only**, so a key can never ride along in a `.tok` file. Anyone with
+access to the browser profile could read the stored key, so use a
+revocable key. Code (and the error / assembly, for those buttons) is
+sent to the provider you pick; with Ollama it never leaves your
+computer. Limits: replies are capped (4096 output tokens on
+Anthropic), assembly sent for explanation is clipped to 12k
+characters, chat history keeps the last 6 exchanges, and the model
+can still write Tok that does not compile — proposals are previewed
+and the Run button is the judge.
 
 Honest limits: host builtins (`readfile`/`writefile`/`argv`) fail in
 a defined way in the browser, like bare metal. A step limit stops
@@ -36,10 +77,17 @@ bench-scale loops (200 000 rounds is native-compiler territory).
 
 - `index.html` — the whole IDE, one file (generated; edit the sources)
 - `tok-engine.js` — lexer, parser, checker, interpreter, codegen
-- `template.html` — page shell; `build.py` inlines engine + examples
-  (from a sibling `../tok-lang` checkout) into `index.html`
+- `tok-ai.js` — AI client: per-provider request building, response and
+  stream (SSE/NDJSON) parsing, code extraction, plain-word errors,
+  insert/diff helpers, condensed Tok system prompt
+- `template.html` — page shell + AI panel wiring; `build.py` inlines
+  engine + AI client + examples (from a sibling `../tok-lang`
+  checkout) into `index.html`
 - `test-engine.js` — `node test-engine.js` (36 checks: examples match
   `tokc.py` output exactly, traps, `!io`/type errors, assembly for
   both targets opt/no-opt)
+- `test-ai.js` — `node test-ai.js` (83 checks, mock fetch, no real
+  key: request shape/headers per provider, response + stream parsing,
+  error paths, code extraction, insert/fix helpers)
 
 MIT licence — see [LICENSE](LICENSE).

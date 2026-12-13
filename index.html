@@ -43,8 +43,44 @@ font-size:12.5px;color:#ccc;flex-wrap:wrap}
 .badge{background:var(--hover);border-radius:10px;padding:1px 8px;color:#ddd}
 .badge b{color:#ff9d5c}
 button,select{min-height:36px}
+#aiBtn.on{background:var(--accent);border-color:var(--accent);font-weight:700}
+#aiPanel{display:none;width:370px;flex:0 0 370px;flex-direction:column;min-height:0;
+background:var(--panel);border-left:1px solid var(--line)}
+#aiPanel.open{display:flex}
+#aiHead{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+#aiHead b{flex:1}
+#aiSettings{display:none;padding:10px;border-bottom:1px solid var(--line);flex-direction:column;gap:8px}
+#aiSettings.open{display:flex}
+#aiSettings label{font-size:12px;color:var(--sec);display:flex;flex-direction:column;gap:3px}
+#aiSettings input,#aiSettings select{background:var(--base);color:#fff;border:1px solid #555;
+border-radius:6px;padding:7px 9px;font:inherit;min-height:36px}
+.note{font-size:12px;color:#bbb;line-height:1.4}
+#aiStatus{font-size:12.5px;color:var(--sec)}
+#aiActions{display:flex;gap:6px;padding:8px 10px 0;flex-wrap:wrap}
+#aiActions button{padding:5px 10px}
+#aiLog{flex:1;min-height:80px;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.msg{white-space:pre-wrap;word-break:break-word;border-radius:8px;padding:8px 10px;
+font-size:13.5px;line-height:1.45}
+.msg.user{background:var(--hover);align-self:flex-end;max-width:92%}
+.msg.ai{background:var(--base);border:1px solid #3a3a3a;align-self:stretch}
+.msg.err{background:#4a2626;color:#ffd7d7;align-self:stretch}
+.msg.sys{color:var(--sec);align-self:stretch;padding:2px 2px}
+#aiProposal{display:none;border-top:1px solid var(--line);padding:8px 10px;flex-direction:column;gap:6px}
+#aiProposal.open{display:flex}
+#aiProposal .row{display:flex;gap:6px;flex-wrap:wrap}
+#aiPropCode{margin:0;max-height:260px;overflow:auto;background:#1e1e1e;border:1px solid #3a3a3a;
+border-radius:6px;padding:8px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+#aiPropCode .add{color:#9fd49f}#aiPropCode .del{color:#ff8a8a}#aiPropCode .same{color:#ccc}
+#aiInputRow{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line);align-items:flex-end}
+#aiInput{flex:1;background:var(--base);color:#fff;border:1px solid #555;border-radius:6px;
+padding:8px;font:inherit;resize:vertical;min-height:40px;max-height:130px}
+#aiSend{background:var(--accent);border-color:var(--accent);font-weight:700}
+#fixRow{display:none;padding:6px 10px;background:#33261e;border-top:1px solid var(--line)}
+#fixRow.open{display:block}
+#fixBtn{background:var(--accent);border-color:var(--accent);font-weight:700}
 @media(pointer:coarse){#hl,#code{font-size:16px}#gutter{font-size:16px}}
-@media(max-width:820px){main{flex-direction:column}#left{border-right:0;border-bottom:1px solid var(--line);flex:1.1}}
+@media(max-width:820px){main{flex-direction:column}#left{border-right:0;border-bottom:1px solid var(--line);flex:1.1}
+#aiPanel{width:auto;flex:0 0 55%;border-left:0;border-top:1px solid var(--line)}}
 </style></head><body>
 <div id="app">
 <header>
@@ -54,6 +90,7 @@ button,select{min-height:36px}
   <button id="openBtn">Open .tok</button>
   <input type="file" id="file" accept=".tok,text/plain" hidden>
   <button id="saveBtn">Save .tok</button>
+  <button id="aiBtn" aria-expanded="false">✦ AI</button>
   <div class="spacer"></div>
   <select id="target" aria-label="Assembly target">
     <option value="x86_64">x86-64</option><option value="riscv">RISC-V</option></select>
@@ -71,9 +108,58 @@ button,select{min-height:36px}
     <div class="paneLabel">Assembly — generated in your browser, source line above each block</div>
     <pre id="asm"></pre>
     <div class="paneLabel">Output</div>
+    <div id="fixRow"><button id="fixBtn">Fix with AI</button>
+    <span class="note">Sends this code + the error to your AI provider (or local Ollama).</span></div>
     <pre id="out"><span class="dim">Press Run. Tok runs here in the page — same semantics as tokc.
 Host builtins (readfile/writefile/argv) fail in a defined way in the browser, like bare metal.</span></pre>
   </section>
+  <aside id="aiPanel" aria-label="AI assistant">
+    <div id="aiHead"><b>AI assistant</b>
+      <button id="aiSettingsBtn">Settings</button>
+      <button id="aiClose" aria-label="Close AI panel">×</button></div>
+    <div id="aiSettings">
+      <label>Provider
+        <select id="aiProvider">
+          <option value="anthropic">Anthropic Claude (your API key)</option>
+          <option value="openai">OpenAI-compatible (your API key)</option>
+          <option value="ollama">Ollama (local, no key)</option>
+        </select></label>
+      <label>Model <input id="aiModel" autocomplete="off" spellcheck="false"></label>
+      <label><span id="aiEndpointLabel">Endpoint</span>
+        <input id="aiEndpoint" autocomplete="off" spellcheck="false"></label>
+      <label id="aiKeyRow">API key
+        <input id="aiKey" type="password" autocomplete="off" spellcheck="false"
+          placeholder="sk-…"></label>
+      <div class="note">Your key is kept only in this browser's localStorage —
+      never in this file, never in a saved .tok (Save .tok saves code only).
+      Code you send goes to the provider you pick; with Ollama it stays on
+      this computer. Anyone with access to this browser profile could read
+      the stored key, so use a key you can revoke.</div>
+      <div><button id="aiSaveSettings">Save settings</button></div>
+      <div id="aiStatus"></div>
+    </div>
+    <div id="aiActions">
+      <button id="aiGenerate">Generate</button>
+      <button id="aiExplain">Explain code</button>
+      <button id="aiExplainAsm">Explain assembly</button>
+    </div>
+    <div id="aiLog"></div>
+    <div id="aiProposal">
+      <div id="aiPropLabel" class="note"></div>
+      <pre id="aiPropCode"></pre>
+      <div class="row">
+        <button id="aiInsert">Insert at cursor</button>
+        <button id="aiReplace">Replace all</button>
+        <button id="aiDismiss">Dismiss</button>
+      </div>
+    </div>
+    <div id="aiInputRow">
+      <textarea id="aiInput" rows="2"
+        placeholder="Ask about Tok, or describe code then press Generate…"></textarea>
+      <button id="aiStop" hidden>Stop</button>
+      <button id="aiSend">Send</button>
+    </div>
+  </aside>
 </main>
 <footer><span id="tokens"></span><span id="fns"></span><span class="spacer"></span>
 <span>Pluto colours · less is better</span></footer>
@@ -579,11 +665,502 @@ return {lex,parse,check,run,codegen,countTokens,functions,TokError};
 })();
 if(typeof module!=='undefined')module.exports=TokEngine;
 </script>
+<script>// Tok AI assistant client for the web IDE: provider requests, streaming
+// parsers, code extraction, plain-word errors. Pure helpers + one chat()
+// that takes an injectable fetch, so test-ai.js can mock everything.
+// No keys live here; settings come from the page (localStorage only).
+'use strict';
+const TokAI = (() => {
+
+// Condensed from tok-lang/book/Tok-for-AI.md (the implemented subset).
+const SYSTEM_PROMPT = [
+'You are the AI assistant inside the Tok web IDE. Tok is a one-file systems',
+'language for an AI author: few tokens, one way to do each thing, no implicit',
+'conversions, no undefined behaviour, effects in signatures. Generate ONLY',
+'the implemented subset below; when unsure, prefer the simplest form.',
+'',
+'Types: i64 i32 u8 bool, slices []T (T = i64/i32/u8/bool, never nested),',
+'void by omission (never write -> void). No type annotation on declarations:',
+'x := expr infers. String literals are []u8, not NUL-terminated, read-only',
+'(never write through them; copy into alloc(u8,n) to mutate). Char literal',
+"'a' is u8; print('a') prints 97. Comments // only. No statement terminators",
+'needed; ; accepted and ignored. Keywords: fn ret if else for in break',
+'continue true false extern.',
+'',
+'DO NOT EMIT (not implemented): floats, ptr, structs, enums, match, error',
+'values, shifts << >>, bitwise & | ^ ~, nested slices, modules/imports,',
+'named arenas/defer/free, string interpolation, effects other than !io,',
+'++/--, ternary, macros, classes, exceptions, GC, borrow checker, goto,',
+'format strings, closures/function values, methods/member access (.),',
+'const, stdin. Workarounds: shifts/bitwise via * / % by powers of two;',
+'structs via parallel arrays; nested data via flat slice + index math;',
+'optional/error via sentinel + bool; string building via arena buffer.',
+'',
+'No implicit conversions: binary operands, assignment, ret, arguments and',
+'array elements must match types exactly. Only an untyped integer literal',
+'adapts, if it fits (u8 0..255, i32, i64 ranges; keep literals in range).',
+'Convert explicitly: i64(x) i32(x) u8(x) (integers only, narrowing wraps).',
+'Literal with no typed context defaults to i64. Index must be i64.',
+'',
+'Statements: x := e (declare) | x = e | x += e -= *= (also xs[i] += e) |',
+'if cond { } else if cond { } else { } (braces required, cond bool) |',
+'for i in lo..hi { } (i64, hi exclusive, ascending only, bounds once) |',
+'for x in xs { } (element copy) | for cond { } (while) | break | continue |',
+'ret e | ret; | call as statement. Shadowing in inner block ok, same scope',
+'no. Assignment to undeclared name is an error. No downward ranges.',
+'',
+'Functions: fn name(a:i64, xs:[]u8) -> i64 !io { } — !io after return type.',
+'!io is required by print/eprint/readfile/writefile/nargs/arg/exit and by',
+'calling any !io function; it propagates up the whole chain to main.',
+'Declare !io only where needed. Non-void functions must ret on every path',
+'the checker can see (add explicit ret after exit()). Exact arity, no',
+'overloading. Argument budget: 6 registers total (scalar 1, slice 2) for',
+'portability. ret f(args) is a tail call when optimised. Exactly one main,',
+'no parameters, returns void/i64/i32. Globals: name := expr at top level,',
+'initialised in order before main, mutable everywhere; parameters may not',
+'reuse a global name.',
+'',
+'Builtins: print(x)/eprint(x) !io (i64/i32/u8/bool/[]u8, no newline or',
+'spaces added — print pieces and "\\n" yourself); len(xs) -> i64;',
+'alloc(T,n) -> []T from one 64 MiB bump arena, never freed, zero-filled;',
+'arena_mark() -> i64 / arena_reset(mark) rewind it (mark, allocate, copy',
+'out what you keep, reset — allocating in a loop without reset exhausts);',
+'sub(xs,lo,hi) bounds-checked aliasing view; readfile(path) -> []u8 !io',
+'(empty slice on any failure, incl. empty file); writefile(path,data) ->',
+'bool !io; nargs() -> i64 !io (includes program name); arg(n) -> []u8 !io',
+'(empty if out of range); exit(code) !io. extern fn name(...) -> i32 !io',
+'is implemented for C interop (no body, scalar/void return, slice params',
+'cross as ptr+len, pointers are i64 via addr(xs)); avoid it unless asked.',
+'In this web IDE host builtins (readfile/writefile/nargs/arg) fail in a',
+'defined way like bare metal, so prefer print-only programs unless asked.',
+'',
+'Semantics: + - * and unary - wrap modulo 2^n (defined). / truncates',
+'toward zero, % takes dividend sign. && || short-circuit, bool operands.',
+'Comparisons do not chain. Indexing bounds-checked (negative traps too):',
+'traps print "trap: division by zero" / "trap: index out of bounds" /',
+'"trap: arena exhausted" and exit 1, no recovery. Guard denominators.',
+'Never emit i64-min / -1 (SIGFPE on x86-64). Slice assignment aliases',
+'elements; no slice == (length check + byte loop). Array literal [1,2,3]',
+'allocates in the arena, type from first element; [] is an error, use',
+'alloc(T,0). Write hot loops as for i in 0..len(xs) for bounds-check',
+'elimination; do not reassign xs inside. Adjacency trap: ret alone on a',
+'line followed by an expression returns it; a line starting with - [ (',
+'continues the previous expression — use ; when in doubt.',
+'',
+'Quirks to write around: x := u8(200) loses its wrap under optimisation',
+'(derive narrow values from a parameter/index/alloc element, re-wrap at',
+'use, or just use i64 with % 256); compound literals are not range-checked',
+'(x + 300 for x:u8) — keep every literal in range; global initialisers',
+'calling tiny pure helpers that read globals can crash the compiler —',
+'inline the expression.',
+'',
+'Idioms: parallel arrays replace structs; (offset,len) into a byte pool',
+'replaces string tables; flat slice + computed index replaces 2-D arrays;',
+'growable buffer = alloc + live length + geometric growth + sub(buf,0,n);',
+'sort in place with the short-circuit guard for j >= 0 && xs[j] > v;',
+'parse bytes with range tests and i64(c - \'0\'); sentinel -1 for errors.',
+'',
+'Style: terse, one statement per line, short local names (xs, n, buf, i),',
+'descriptive function/global names, early ret, for x in xs when the index',
+'is unused, print pieces in order. Comments only for invariants.',
+'',
+'Example:',
+'fn sum(xs:[]i64) -> i64 {',
+'  s := 0',
+'  for x in xs { s += x }',
+'  ret s',
+'}',
+'fn main() !io {',
+'  print(sum([10, 20, 12]))',
+'  print("\\n")',
+'}',
+'',
+'Checklist before answering with code: one main; only subset types;',
+'same-type operands or bare in-range literal; explicit conversions;',
+'!io propagated; <=6 argument registers; ret on all paths; denominators',
+'non-zero; arena budget sane; no writing string literals.',
+'Answer plainly and briefly. When asked for code, give one complete,',
+'runnable program in a single ```tok fenced block unless a snippet or',
+'function is explicitly requested.',
+].join('\n');
+
+const PROVIDERS = {
+  anthropic: { label: 'Anthropic Claude', needsKey: true,
+    model: 'claude-sonnet-4-5', endpoint: 'https://api.anthropic.com/v1/messages' },
+  openai: { label: 'OpenAI-compatible', needsKey: true,
+    model: 'gpt-4o-mini', endpoint: 'https://api.openai.com/v1' },
+  ollama: { label: 'Ollama (local)', needsKey: false,
+    model: 'qwen2.5-coder', endpoint: 'http://localhost:11434' },
+};
+
+function normalizeSettings(s) {
+  s = s || {};
+  const provider = PROVIDERS[s.provider] ? s.provider : 'anthropic';
+  const d = PROVIDERS[provider];
+  let endpoint = String(s.endpoint || '').trim() || d.endpoint;
+  endpoint = endpoint.replace(/\/+$/, '');
+  return {
+    provider,
+    model: String(s.model || '').trim() || d.model,
+    endpoint,
+    apiKey: String(s.apiKey || '').trim(),
+  };
+}
+
+function validateSettings(s) {
+  const n = normalizeSettings(s), errs = [];
+  if (!n.model) errs.push('Pick a model name.');
+  if (!/^https?:\/\//.test(n.endpoint)) errs.push('Endpoint must start with http:// or https://.');
+  if (PROVIDERS[n.provider].needsKey && !n.apiKey)
+    errs.push('Add your API key for ' + PROVIDERS[n.provider].label +
+      ', or switch to Ollama to run a model on this computer.');
+  return errs;
+}
+function isConfigured(s) { return validateSettings(s).length === 0; }
+
+function joinUrl(base, suffix) {
+  if (base.endsWith(suffix)) return base;
+  return base + suffix;
+}
+
+// messages: [{role:'user'|'assistant', content}] — system is added here.
+function buildRequest(settings, messages, opts) {
+  opts = opts || {};
+  const s = normalizeSettings(settings);
+  const system = opts.system != null ? opts.system : SYSTEM_PROMPT;
+  const stream = !!opts.stream;
+  const msgs = (messages || []).filter(m => m && m.content != null)
+    .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user',
+                 content: String(m.content) }));
+  if (s.provider === 'anthropic') {
+    return {
+      url: s.endpoint, method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': s.apiKey,
+        'anthropic-version': '2023-06-01',
+        // Required for calling the Messages API directly from a browser.
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: { model: s.model, max_tokens: opts.maxTokens || 4096,
+              system, messages: msgs, stream },
+    };
+  }
+  if (s.provider === 'openai') {
+    return {
+      url: joinUrl(s.endpoint, '/chat/completions'), method: 'POST',
+      headers: { 'content-type': 'application/json',
+                 'authorization': 'Bearer ' + s.apiKey },
+      body: { model: s.model,
+              messages: [{ role: 'system', content: system }].concat(msgs),
+              stream },
+    };
+  }
+  return { // ollama
+    url: joinUrl(s.endpoint, '/api/chat'), method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { model: s.model,
+            messages: [{ role: 'system', content: system }].concat(msgs),
+            stream },
+  };
+}
+
+function providerMessage(data) {
+  if (!data || typeof data !== 'object') return '';
+  const e = data.error;
+  if (typeof e === 'string') return e;
+  if (e && e.message) return String(e.message);
+  if (data.message && typeof data.message === 'string') return data.message;
+  return '';
+}
+
+function parseResponse(provider, data) {
+  const msg = providerMessage(data);
+  if (msg && !(data && (data.content || data.choices ||
+      (data.message && typeof data.message === 'object'))))
+    throw new Error(mapError(provider, 0, msg));
+  let text = '';
+  if (provider === 'anthropic') {
+    const blocks = (data && data.content) || [];
+    text = blocks.filter(b => b && b.type === 'text')
+      .map(b => b.text || '').join('');
+  } else if (provider === 'openai') {
+    const c = data && data.choices && data.choices[0];
+    text = (c && c.message && c.message.content) || '';
+  } else {
+    text = (data && data.message && data.message.content) || '';
+  }
+  if (!text) throw new Error('The AI replied with nothing usable. ' +
+    'Check the model name, or try again.');
+  return text;
+}
+
+// One stream line -> text delta ('' for keep-alives / other events).
+function parseStreamChunk(provider, line) {
+  line = String(line || '').trim();
+  if (!line) return '';
+  if (line.startsWith('event:')) return '';
+  if (line.startsWith('data:')) line = line.slice(5).trim();
+  if (!line || line === '[DONE]') return '';
+  let data;
+  try { data = JSON.parse(line); } catch (e) { return ''; }
+  if (data && data.type === 'error')
+    throw new Error(mapError(provider, 0, providerMessage(data) || 'stream error'));
+  const msg = providerMessage(data);
+  if (msg && provider === 'ollama' && !(data.message && data.message.content))
+    throw new Error(mapError(provider, 0, msg));
+  if (provider === 'anthropic') {
+    if (data.type === 'content_block_delta' && data.delta &&
+        data.delta.type === 'text_delta') return data.delta.text || '';
+    return '';
+  }
+  if (provider === 'openai') {
+    const c = data.choices && data.choices[0];
+    return (c && c.delta && c.delta.content) || '';
+  }
+  return (data.message && data.message.content) || '';
+}
+
+// Stateful: feed raw chunks (may split lines anywhere), get text deltas.
+function createStreamParser(provider) {
+  let buf = '';
+  return {
+    push(chunk) {
+      buf += String(chunk || '');
+      let out = '', i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        out += parseStreamChunk(provider, buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+      return out;
+    },
+    flush() { const rest = buf; buf = ''; return parseStreamChunk(provider, rest); },
+  };
+}
+
+function mapError(provider, status, detail, settings) {
+  const s = settings ? normalizeSettings(settings) : null;
+  const name = PROVIDERS[provider] ? PROVIDERS[provider].label : 'the AI provider';
+  const extra = detail ? ' (' + String(detail).slice(0, 200) + ')' : '';
+  if (status === 401 || status === 403)
+    return 'That API key was rejected by ' + name + '. Check the key in AI ' +
+      'settings — no spaces, and it must belong to that provider.' + extra;
+  if (status === 429)
+    return name + ' says rate limit / quota reached. Wait a bit, check your ' +
+      'plan or billing, or pick a smaller model.' + extra;
+  if (status === 404)
+    return 'Not found at ' + name + ' — usually a wrong model name or ' +
+      'endpoint. Check both in AI settings.' + extra;
+  if (status === 400)
+    return name + ' rejected the request as invalid — often a model name ' +
+      'that does not exist for your key.' + extra;
+  if (status >= 500)
+    return name + ' had a server error. Try again in a moment.' + extra;
+  if (status) return name + ' returned HTTP ' + status + '.' + extra;
+  // No status: network-level failure (fetch threw) or a bare provider message.
+  if (detail && !/failed to fetch|network|load failed/i.test(String(detail)))
+    return name + ': ' + String(detail).slice(0, 300);
+  if (provider === 'ollama') {
+    const at = s ? s.endpoint : PROVIDERS.ollama.endpoint;
+    return 'Could not reach Ollama at ' + at + '. Is it running? Start it ' +
+      'with "ollama serve" and pull the model ("ollama pull ' +
+      (s ? s.model : PROVIDERS.ollama.model) + '"). If this page is served ' +
+      'from a website (not opened as a file / localhost), Ollama also needs ' +
+      'OLLAMA_ORIGINS set to allow this origin, then a restart.';
+  }
+  return 'Could not reach ' + name + ' from the browser. Check your ' +
+    'connection and the endpoint; some OpenAI-compatible endpoints block ' +
+    'browser calls (CORS) — Anthropic and OpenAI allow them, many proxies ' +
+    'do not. Nothing was sent anywhere else.';
+}
+
+// First ```tok block, else first fenced block, else bare Tok-looking text.
+function extractCode(text) {
+  const t = String(text || '');
+  const fences = [];
+  const re = /```([A-Za-z0-9_-]*)[ \t]*\n([\s\S]*?)(?:```|$)/g;
+  let m;
+  while ((m = re.exec(t)) !== null) fences.push({ lang: m[1].toLowerCase(), code: m[2] });
+  const pick = fences.find(f => f.lang === 'tok') || fences[0];
+  if (pick && pick.code.trim()) return pick.code.replace(/\n+$/, '') + '\n';
+  const bare = t.trim();
+  if (/(^|\n)\s*fn\s+\w+\s*\(/.test(bare) || /(^|\n)\s*\w+\s*:=/.test(bare))
+    return bare + '\n';
+  return null;
+}
+
+// ---- prompt builders (each returns a messages array) ----
+const fence = (lang, body) => '```' + lang + '\n' + body + '\n```';
+function askPrompt(question, code) {
+  let c = String(question || '');
+  if (code) c += '\n\nCurrent file:\n' + fence('tok', code);
+  return [{ role: 'user', content: c }];
+}
+function generatePrompt(description, currentCode) {
+  let c = 'Write Tok code for this:\n' + String(description || '') +
+    '\n\nReply with one complete, runnable Tok program in a single ```tok ' +
+    'block, and at most two short sentences before it. It must compile ' +
+    'first try under the subset rules.';
+  if (currentCode && currentCode.trim())
+    c += '\n\nFor context, the current file is:\n' + fence('tok', currentCode);
+  return [{ role: 'user', content: c }];
+}
+function explainPrompt(code, isSelection) {
+  return [{ role: 'user', content:
+    'Explain this Tok ' + (isSelection ? 'selection' : 'program') +
+    ' plainly: what it does, how it flows, any traps or quirks to watch. ' +
+    'Short paragraphs, no code rewrite unless a line is wrong.\n\n' +
+    fence('tok', code) }];
+}
+function fixPrompt(code, error) {
+  return [{ role: 'user', content:
+    'This Tok program failed in the web IDE with:\n' + String(error || '') +
+    '\n\nFix it. Reply with the complete corrected program in a single ' +
+    '```tok block (the whole file, not a patch), then one or two sentences ' +
+    'saying what was wrong. Keep the program\'s intent and style.\n\n' +
+    fence('tok', code) }];
+}
+function explainAsmPrompt(code, asm, target) {
+  const clipped = String(asm || '').slice(0, 12000);
+  return [{ role: 'user', content:
+    'Explain this ' + (target || '') + ' assembly generated from the Tok ' +
+    'program below: how functions, locals, slices and print map to it, ' +
+    'and anything the optimiser did. Plain words, refer to the ' +
+    '"# tok line" annotations.\n\nTok:\n' + fence('tok', code) +
+    '\n\nAssembly:\n' + fence('asm', clipped) }];
+}
+
+// ---- editor helpers (pure; the page applies them undoably) ----
+function applyInsert(current, insertion, start, end) {
+  current = String(current); insertion = String(insertion);
+  start = Math.max(0, Math.min(start == null ? current.length : start, current.length));
+  end = Math.max(start, Math.min(end == null ? start : end, current.length));
+  let text = insertion;
+  if (start > 0 && current[start - 1] !== '\n' && !text.startsWith('\n'))
+    text = '\n' + text;
+  if (end < current.length && current[end] !== '\n' && !text.endsWith('\n'))
+    text += '\n';
+  return { text: current.slice(0, start) + text + current.slice(end),
+           insertStart: start, insertEnd: start + text.length,
+           inserted: text, cursor: start + text.length };
+}
+function applyReplaceAll(current, code) {
+  let text = String(code);
+  if (!text.endsWith('\n')) text += '\n';
+  return { text, insertStart: 0, insertEnd: text.length, inserted: text,
+           cursor: text.length };
+}
+
+// Simple LCS line diff for the fix preview. Caps work on huge files.
+function diffLines(oldText, newText) {
+  const a = String(oldText).split('\n'), b = String(newText).split('\n');
+  if (a.length * b.length > 400000) {
+    return a.map(t => ({ type: 'del', text: t }))
+      .concat(b.map(t => ({ type: 'add', text: t })));
+  }
+  const dp = Array.from({ length: a.length + 1 },
+    () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ type: 'same', text: a[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ type: 'del', text: a[i] }); i++; }
+    else { out.push({ type: 'add', text: b[j] }); j++; }
+  }
+  while (i < a.length) out.push({ type: 'del', text: a[i++] });
+  while (j < b.length) out.push({ type: 'add', text: b[j++] });
+  return out;
+}
+
+// chat(settings, messages, {fetchImpl, onDelta, signal, system, maxTokens})
+// Streams when onDelta is given and the response body is readable; falls
+// back to a plain JSON parse otherwise. Resolves with the full text.
+async function chat(settings, messages, opts) {
+  opts = opts || {};
+  const s = normalizeSettings(settings);
+  const errs = validateSettings(s);
+  if (errs.length) throw new Error(errs[0]);
+  const doFetch = opts.fetchImpl ||
+    (typeof fetch !== 'undefined' ? fetch : null);
+  if (!doFetch) throw new Error('This browser has no fetch; AI is unavailable.');
+  const wantStream = !!opts.onDelta;
+  const req = buildRequest(s, messages,
+    { stream: wantStream, system: opts.system, maxTokens: opts.maxTokens });
+  let res;
+  try {
+    res = await doFetch(req.url, {
+      method: req.method, headers: req.headers,
+      body: JSON.stringify(req.body), signal: opts.signal,
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('Stopped.');
+    throw new Error(mapError(s.provider, 0, e && e.message, s));
+  }
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const t = await res.text();
+      try { detail = providerMessage(JSON.parse(t)) || t; }
+      catch (e2) { detail = t; }
+    } catch (e) { /* keep empty */ }
+    throw new Error(mapError(s.provider, res.status, detail, s));
+  }
+  if (wantStream && res.body && typeof res.body.getReader === 'function') {
+    const parser = createStreamParser(s.provider);
+    const reader = res.body.getReader();
+    const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+    let full = '';
+    for (;;) {
+      let chunk;
+      try { chunk = await reader.read(); }
+      catch (e) {
+        if (e && e.name === 'AbortError') throw new Error('Stopped.');
+        throw new Error(mapError(s.provider, 0, e && e.message, s));
+      }
+      if (chunk.done) break;
+      const text = typeof chunk.value === 'string' ? chunk.value
+        : decoder ? decoder.decode(chunk.value, { stream: true }) : '';
+      const delta = parser.push(text);
+      if (delta) { full += delta; opts.onDelta(delta, full); }
+    }
+    const tail = parser.flush();
+    if (tail) { full += tail; opts.onDelta(tail, full); }
+    if (!full) throw new Error('The AI replied with nothing usable. ' +
+      'Check the model name, or try again.');
+    return full;
+  }
+  // Non-streaming, or a provider that ignored stream:true and sent JSON.
+  const raw = await res.text();
+  let data = null;
+  try { data = JSON.parse(raw); } catch (e) { /* maybe stream lines */ }
+  if (data) {
+    const text = parseResponse(s.provider, data);
+    if (opts.onDelta) opts.onDelta(text, text);
+    return text;
+  }
+  const parser = createStreamParser(s.provider);
+  const text = parser.push(raw) + parser.flush();
+  if (!text) throw new Error(mapError(s.provider, 0, raw.slice(0, 200), s));
+  if (opts.onDelta) opts.onDelta(text, text);
+  return text;
+}
+
+return { SYSTEM_PROMPT, PROVIDERS, normalizeSettings, validateSettings,
+  isConfigured, buildRequest, parseResponse, parseStreamChunk,
+  createStreamParser, mapError, extractCode, askPrompt, generatePrompt,
+  explainPrompt, fixPrompt, explainAsmPrompt, applyInsert, applyReplaceAll,
+  diffLines, chat };
+})();
+if (typeof module !== 'undefined') module.exports = TokAI;
+</script>
 <script>
 const EXAMPLES={"bench": "// bench.tok \u2014 hot loop: register locals + strength reduction matter here\nfn main() !io {\n  xs := alloc(i64, 1024)\n  for i in 0..len(xs) { xs[i] = i * 8 }\n  total := 0\n  for round in 0..200000 {\n    for i in 0..len(xs) {\n      total += xs[i]\n    }\n  }\n  print(total)\n  print(\"\\n\")\n}\n", "fib": "// fib.tok \u2014 recursion, slices, a range loop\nfn fib(n:i64) -> i64 {\n  if n < 2 { ret n }\n  ret fib(n-1) + fib(n-2)\n}\nfn sum(xs:[]i64) -> i64 {\n  s := 0\n  for x in xs { s += x }\n  ret s\n}\nfn main() !io {\n  for i in 0..11 {\n    print(fib(i))\n    print(\" \")\n  }\n  print(\"\\n\")\n  print(\"sum=\")\n  print(sum([10, 20, 12]))\n  print(\"\\n\")\n}\n", "fizzbuzz": "// fizzbuzz.tok \u2014 conditionals and modulo\nfn main() !io {\n  for i in 1..16 {\n    if i % 15 == 0 { print(\"FizzBuzz\\n\") }\n    else if i % 3 == 0 { print(\"Fizz\\n\") }\n    else if i % 5 == 0 { print(\"Buzz\\n\") }\n    else { print(i); print(\"\\n\") }\n  }\n}\n", "hello": "// hello.tok \u2014 smallest useful Tok program\nfn main() !io {\n  print(\"hello from tok\\n\")\n}\n", "primes": "// primes.tok \u2014 nested loops, break, bool\nfn is_prime(n:i64) -> bool {\n  if n < 2 { ret false }\n  d := 2\n  for d * d <= n {\n    if n % d == 0 { ret false }\n    d += 1\n  }\n  ret true\n}\nfn main() !io {\n  count := 0\n  for n in 2..50 {\n    if is_prime(n) {\n      print(n)\n      print(\" \")\n      count += 1\n    }\n  }\n  print(\"\\ncount=\")\n  print(count)\n  print(\"\\n\")\n}\n", "strings": "// strings.tok \u2014 []u8 manipulation, arena alloc, mutation\nfn count_vowels(s:[]u8) -> i64 {\n  n := 0\n  for c in s {\n    if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' {\n      n += 1\n    }\n  }\n  ret n\n}\nfn main() !io {\n  word := \"assembly\"\n  print(word)\n  print(\" len=\")\n  print(len(word))\n  print(\" vowels=\")\n  print(count_vowels(word))\n  print(\"\\nreversed=\")\n  rev := alloc(u8, len(word))\n  i := 0\n  for i < len(word) {\n    rev[i] = word[len(word) - 1 - i]\n    i += 1\n  }\n  print(rev)\n  print(\"\\n\")\n}\n"};
 const $=id=>document.getElementById(id);
 const code=$('code'),hl=$('hl'),gutter=$('gutter'),out=$('out'),asm=$('asm');
-let errLine=0,currentName='fib.tok';
+let errLine=0,currentName='fib.tok',lastError='';
 const sel=$('examples');
 for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
 sel.value='fib';
@@ -627,16 +1204,22 @@ sel.addEventListener('change',()=>load(sel.value));
 $('target').addEventListener('change',refresh);
 $('opt').addEventListener('change',refresh);
 function run(){
-  errLine=0;
+  errLine=0;lastError='';$('fixRow').classList.remove('open');
   try{
     const t0=performance.now();
     const r=TokEngine.run(code.value);
     const ms=(performance.now()-t0).toFixed(1);
     out.innerHTML=esc(r.out)+'<span class="dim">[exit '+r.exit+' · '+ms+' ms in browser]</span>';
     if(r.line){errLine=r.line;refresh();}
+    if(r.exit!==0||/trap:/.test(r.out)){
+      lastError=r.out.trim()+' [exit '+r.exit+(r.line?', line '+r.line:'')+']';
+      $('fixRow').classList.add('open');
+    }
   }catch(e){
     errLine=e.line||0;
-    out.innerHTML='<span class="err">line '+(e.line||'?')+': '+esc(e.message)+'</span>';
+    lastError='line '+(e.line||'?')+': '+e.message;
+    out.innerHTML='<span class="err">'+esc(lastError)+'</span>';
+    $('fixRow').classList.add('open');
     refresh();
   }
 }
@@ -649,5 +1232,211 @@ $('openBtn').addEventListener('click',()=>$('file').click());
 $('file').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;
   currentName=f.name;code.value=await f.text();errLine=0;refresh();});
+// ---- AI panel ----
+const AI_STORE='tok-ai-settings-v1';
+let aiStore={provider:'anthropic',byProvider:{}};
+try{const raw=localStorage.getItem(AI_STORE);if(raw)aiStore=JSON.parse(raw);}catch(e){}
+if(!aiStore.byProvider)aiStore.byProvider={};
+let aiCurrent=TokAI.PROVIDERS[aiStore.provider]?aiStore.provider:'anthropic';
+let aiHistory=[],aiProposal=null,aiMode='chat',aiBusy=false,aiAbort=null,aiWelcomed=false;
+function aiFormSettings(){
+  return TokAI.normalizeSettings({provider:aiCurrent,model:$('aiModel').value,
+    endpoint:$('aiEndpoint').value,apiKey:$('aiKey').value});
+}
+function aiFillForm(){
+  const saved=aiStore.byProvider[aiCurrent]||{};
+  const s=TokAI.normalizeSettings(Object.assign({provider:aiCurrent},saved));
+  $('aiProvider').value=aiCurrent;$('aiModel').value=s.model;
+  $('aiEndpoint').value=s.endpoint;$('aiKey').value=s.apiKey;
+  $('aiKeyRow').style.display=TokAI.PROVIDERS[aiCurrent].needsKey?'':'none';
+  $('aiEndpointLabel').textContent=aiCurrent==='anthropic'?'Endpoint (Messages API URL)'
+    :aiCurrent==='openai'?'Base URL (/chat/completions is added)'
+    :'Ollama address (/api/chat is added)';
+  aiUpdateStatus();
+}
+function aiUpdateStatus(){
+  const s=aiFormSettings(),errs=TokAI.validateSettings(s);
+  $('aiStatus').textContent=errs.length?errs[0]
+    :'Ready: '+TokAI.PROVIDERS[s.provider].label+' · '+s.model+' · '+s.endpoint;
+}
+function aiSaveSettings(){
+  const s=aiFormSettings();
+  aiStore.provider=aiCurrent;
+  aiStore.byProvider[aiCurrent]={model:s.model,endpoint:s.endpoint,apiKey:s.apiKey};
+  try{localStorage.setItem(AI_STORE,JSON.stringify(aiStore));}catch(e){
+    aiMsg('err','Settings could not be saved in this browser (localStorage blocked); they apply until you close the page.');}
+  aiFillForm();
+}
+function aiMsg(kind,text){
+  const d=document.createElement('div');d.className='msg '+kind;d.textContent=text;
+  $('aiLog').appendChild(d);$('aiLog').scrollTop=$('aiLog').scrollHeight;return d;
+}
+function aiOpen(open){
+  $('aiPanel').classList.toggle('open',open);
+  $('aiBtn').classList.toggle('on',open);
+  $('aiBtn').setAttribute('aria-expanded',open?'true':'false');
+  if(open&&!aiWelcomed){
+    aiWelcomed=true;
+    if(TokAI.isConfigured(aiFormSettings())){
+      aiMsg('sys','Ask about Tok, Generate a program, Explain the code or assembly. '+
+        'After a failed Run, “Fix with AI” proposes a corrected file for you to accept or reject.');
+    }else{
+      $('aiSettings').classList.add('open');
+      aiMsg('sys','No AI set up yet — the IDE works fully without it. To use AI, either '+
+        'paste your own Anthropic or OpenAI-compatible API key above (kept only in this '+
+        'browser), or pick Ollama and run a local model (ollama serve, then ollama pull '+
+        TokAI.PROVIDERS.ollama.model+') so code never leaves this computer.');
+    }
+  }
+  if(open)$('aiInput').focus();
+}
+$('aiBtn').addEventListener('click',()=>aiOpen(!$('aiPanel').classList.contains('open')));
+$('aiClose').addEventListener('click',()=>aiOpen(false));
+$('aiSettingsBtn').addEventListener('click',()=>$('aiSettings').classList.toggle('open'));
+$('aiProvider').addEventListener('change',e=>{
+  const s=aiFormSettings();
+  aiStore.byProvider[aiCurrent]={model:s.model,endpoint:s.endpoint,apiKey:s.apiKey};
+  aiCurrent=e.target.value;aiFillForm();});
+for(const id of ['aiModel','aiEndpoint','aiKey'])
+  $(id).addEventListener('input',aiUpdateStatus);
+$('aiSaveSettings').addEventListener('click',()=>{
+  aiSaveSettings();
+  aiMsg('sys',TokAI.isConfigured(aiFormSettings())
+    ?'Settings saved in this browser. Ready.':'Settings saved, but setup is not complete yet.');
+});
+function aiSetBusy(busy){
+  aiBusy=busy;
+  for(const id of ['aiSend','aiGenerate','aiExplain','aiExplainAsm','fixBtn'])
+    $(id).disabled=busy;
+  $('aiStop').hidden=!busy;
+}
+$('aiStop').addEventListener('click',()=>{if(aiAbort)aiAbort.abort();});
+async function aiAsk(messages,userText){
+  const s=aiFormSettings();
+  if(!TokAI.isConfigured(s)){
+    aiOpen(true);$('aiSettings').classList.add('open');
+    aiMsg('err',TokAI.validateSettings(s)[0]+' The IDE itself needs no AI.');
+    return null;
+  }
+  aiSaveSettings();
+  if(userText)aiMsg('user',userText);
+  const bubble=aiMsg('ai','Thinking…');
+  aiAbort=new AbortController();aiSetBusy(true);
+  try{
+    const full=await TokAI.chat(s,messages,{signal:aiAbort.signal,
+      onDelta:(d,soFar)=>{bubble.textContent=soFar;
+        $('aiLog').scrollTop=$('aiLog').scrollHeight;}});
+    bubble.textContent=full;
+    return full;
+  }catch(e){
+    bubble.className='msg '+(e.message==='Stopped.'?'sys':'err');
+    bubble.textContent=e.message;
+    return null;
+  }finally{aiSetBusy(false);aiAbort=null;}
+}
+function aiShowProposal(mode,codeText){
+  aiProposal={mode,code:codeText};
+  $('aiProposal').classList.add('open');
+  const pre=$('aiPropCode');pre.innerHTML='';
+  if(mode==='fix'){
+    $('aiPropLabel').textContent='Proposed fix — diff against your current file. Nothing changes until you accept.';
+    $('aiInsert').style.display='none';
+    $('aiReplace').textContent='Accept replacement';
+    $('aiDismiss').textContent='Reject';
+    const lines=TokAI.diffLines(code.value,codeText).slice(0,600);
+    for(const l of lines){
+      const span=document.createElement('span');span.className=l.type;
+      span.textContent=(l.type==='add'?'+ ':l.type==='del'?'- ':'  ')+l.text+'\n';
+      pre.appendChild(span);
+    }
+  }else{
+    $('aiPropLabel').textContent='Generated Tok — preview only. Insert it or replace the file; nothing is overwritten silently.';
+    $('aiInsert').style.display='';
+    $('aiReplace').textContent='Replace all';
+    $('aiDismiss').textContent='Dismiss';
+    pre.textContent=codeText;
+  }
+  $('aiProposal').scrollIntoView({block:'nearest'});
+}
+function aiHideProposal(){aiProposal=null;$('aiProposal').classList.remove('open');}
+function aiApplyEdit(start,end,text){
+  code.focus();code.setSelectionRange(start,end);
+  let ok=false;
+  try{ok=document.execCommand('insertText',false,text);}catch(e){}
+  if(!ok)code.setRangeText(text,start,end,'end');
+  errLine=0;code.dispatchEvent(new Event('input'));
+}
+$('aiInsert').addEventListener('click',()=>{
+  if(!aiProposal)return;
+  const s=code.selectionStart,e=code.selectionEnd;
+  const edit=TokAI.applyInsert(code.value,aiProposal.code,s,e);
+  aiApplyEdit(s,e,edit.inserted);aiHideProposal();
+  aiMsg('sys','Inserted at the cursor. Check it, then Run. (Editor undo: Ctrl/Cmd+Z in most browsers.)');
+});
+$('aiReplace').addEventListener('click',()=>{
+  if(!aiProposal)return;
+  const edit=TokAI.applyReplaceAll(code.value,aiProposal.code);
+  aiApplyEdit(0,code.value.length,edit.inserted);aiHideProposal();
+  $('fixRow').classList.remove('open');
+  aiMsg('sys','File replaced. Check it, then Run. (Editor undo: Ctrl/Cmd+Z in most browsers.)');
+});
+$('aiDismiss').addEventListener('click',()=>{
+  aiHideProposal();aiMsg('sys','Proposal dismissed; your code is unchanged.');});
+async function aiGenerate(){
+  const desc=$('aiInput').value.trim();
+  if(!desc){
+    aiMode='generate';aiOpen(true);
+    $('aiInput').placeholder='Describe the Tok program to generate, then Send…';
+    $('aiInput').focus();
+    aiMsg('sys','Describe the program in the box below, then press Send.');
+    return;
+  }
+  $('aiInput').value='';aiMode='chat';
+  $('aiInput').placeholder='Ask about Tok, or describe code then press Generate…';
+  const full=await aiAsk(TokAI.generatePrompt(desc,code.value),'Generate: '+desc);
+  if(full==null)return;
+  const codeText=TokAI.extractCode(full);
+  if(codeText)aiShowProposal('generate',codeText);
+  else aiMsg('err','The reply had no Tok code block to insert. Try describing it again.');
+}
+async function aiChatSend(){
+  const q=$('aiInput').value.trim();if(!q)return;
+  $('aiInput').value='';
+  const messages=aiHistory.concat(TokAI.askPrompt(q,code.value));
+  const full=await aiAsk(messages,q);
+  if(full!=null){
+    aiHistory.push({role:'user',content:q},{role:'assistant',content:full});
+    aiHistory=aiHistory.slice(-12);
+  }
+}
+$('aiGenerate').addEventListener('click',()=>{if(!aiBusy)aiGenerate();});
+$('aiSend').addEventListener('click',()=>{
+  if(aiBusy)return;
+  if(aiMode==='generate')aiGenerate();else aiChatSend();});
+$('aiInput').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();
+    if(!aiBusy){if(aiMode==='generate')aiGenerate();else aiChatSend();}}});
+$('aiExplain').addEventListener('click',async()=>{
+  if(aiBusy)return;aiOpen(true);
+  const selText=code.value.slice(code.selectionStart,code.selectionEnd);
+  const isSel=selText.trim().length>0;
+  await aiAsk(TokAI.explainPrompt(isSel?selText:code.value,isSel),
+    isSel?'Explain the selection':'Explain this file');
+});
+$('aiExplainAsm').addEventListener('click',async()=>{
+  if(aiBusy)return;aiOpen(true);
+  await aiAsk(TokAI.explainAsmPrompt(code.value,asm.textContent,
+    $('target').value==='riscv'?'RISC-V':'x86-64'),'Explain the assembly');
+});
+$('fixBtn').addEventListener('click',async()=>{
+  if(aiBusy)return;aiOpen(true);
+  const full=await aiAsk(TokAI.fixPrompt(code.value,lastError||'unknown error'),
+    'Fix this error: '+(lastError||'unknown error'));
+  if(full==null)return;
+  const codeText=TokAI.extractCode(full);
+  if(codeText)aiShowProposal('fix',codeText);
+  else aiMsg('err','The reply had no complete Tok program to accept. Your code is unchanged.');
+});
+aiFillForm();
 load('fib');
 </script></body></html>
