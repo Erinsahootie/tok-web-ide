@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tok IDE</title>
+<style>
+:root{--base:#2E2E2E;--hover:#434343;--accent:#3E88FF;--sec:#A1C0EB;--panel:#262626;--line:#1c1c1c}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--base);color:#fff;
+font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif}
+#app{display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header .title{font-weight:700;font-size:16px;margin-right:4px}
+header .title span{color:var(--accent)}
+button,select{background:var(--hover);color:#fff;border:1px solid #555;border-radius:6px;
+padding:6px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover{background:#505050}
+#run{background:var(--accent);border-color:var(--accent);font-weight:700}
+#run:hover{background:#2f76e0}
+.spacer{flex:1}
+main{flex:1;display:flex;min-height:0}
+#left{flex:1.2;display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line)}
+#right{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
+.tabs{display:flex;gap:4px;padding:6px 8px 0;align-items:center;flex-wrap:wrap}
+.tabs button{border-bottom-left-radius:0;border-bottom-right-radius:0;background:transparent;border-color:transparent;color:var(--sec)}
+.tabs button.on{background:var(--hover);color:#fff}
+#editorWrap{flex:1;display:flex;min-height:0;position:relative;background:var(--base)}
+#gutter{padding:10px 8px 10px 0;text-align:right;color:#888;min-width:42px;overflow:hidden;
+font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;user-select:none}
+#gutter .err{color:#fff;background:#b03a3a;border-radius:3px}
+#codeBox{flex:1;position:relative;min-width:0}
+#hl,#code{position:absolute;inset:0;margin:0;padding:10px;font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;
+white-space:pre;overflow:auto;tab-size:2}
+#hl{pointer-events:none;color:#eee}
+#code{background:transparent;color:transparent;caret-color:#fff;border:0;outline:0;resize:none;width:100%;height:100%}
+#code::selection{background:rgba(62,136,255,.35)}
+.kw{color:var(--accent);font-weight:600}.ty{color:var(--sec)}.str{color:#9fd49f}
+.num{color:#e8c07d}.com{color:#8a8a8a;font-style:italic}.io{color:#ff9d5c;font-weight:700}
+#asm,#out{flex:1;min-height:0;margin:0;padding:10px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+#out{border-top:1px solid var(--line);flex:0 0 32%;background:#222}
+#out .err{color:#ff8a8a}#out .dim{color:#999}
+.paneLabel{padding:6px 10px 0;color:var(--sec);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+footer{display:flex;gap:14px;align-items:center;padding:6px 12px;border-top:1px solid var(--line);
+font-size:12.5px;color:#ccc;flex-wrap:wrap}
+.badge{background:var(--hover);border-radius:10px;padding:1px 8px;color:#ddd}
+.badge b{color:#ff9d5c}
+button,select{min-height:36px}
+@media(pointer:coarse){#hl,#code{font-size:16px}#gutter{font-size:16px}}
+@media(max-width:820px){main{flex-direction:column}#left{border-right:0;border-bottom:1px solid var(--line);flex:1.1}}
+</style></head><body>
+<div id="app">
+<header>
+  <div class="title">Tok <span>IDE</span></div>
+  <select id="examples" aria-label="Examples"></select>
+  <button id="run">▶ Run</button>
+  <button id="openBtn">Open .tok</button>
+  <input type="file" id="file" accept=".tok,text/plain" hidden>
+  <button id="saveBtn">Save .tok</button>
+  <div class="spacer"></div>
+  <select id="target" aria-label="Assembly target">
+    <option value="x86_64">x86-64</option><option value="riscv">RISC-V</option></select>
+  <select id="opt" aria-label="Optimisation">
+    <option value="opt">optimised</option><option value="noopt">--no-opt</option></select>
+</header>
+<main>
+  <section id="left">
+    <div id="editorWrap"><div id="gutter"></div>
+      <div id="codeBox"><pre id="hl"></pre>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>
+    </div>
+  </section>
+  <section id="right">
+    <div class="paneLabel">Assembly — generated in your browser, source line above each block</div>
+    <pre id="asm"></pre>
+    <div class="paneLabel">Output</div>
+    <pre id="out"><span class="dim">Press Run. Tok runs here in the page — same semantics as tokc.
+Host builtins (readfile/writefile/argv) fail in a defined way in the browser, like bare metal.</span></pre>
+  </section>
+</main>
+<footer><span id="tokens"></span><span id="fns"></span><span class="spacer"></span>
+<span>Pluto colours · less is better</span></footer>
+</div>
+<script>/*__ENGINE__*/</script>
+<script>
+const EXAMPLES=/*__EXAMPLES__*/;
+const $=id=>document.getElementById(id);
+const code=$('code'),hl=$('hl'),gutter=$('gutter'),out=$('out'),asm=$('asm');
+let errLine=0,currentName='fib.tok';
+const sel=$('examples');
+for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
+sel.value='fib';
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+function highlight(src){
+  return esc(src).replace(/(\/\/[^\n]*)|(&quot;[^&]*?&quot;|"(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)')|\b(fn|ret|if|else|for|in|break|continue|true|false)\b|\b(i64|i32|u8|bool|void)\b|(!io)\b|\b(\d[\d_]*|0x[0-9a-fA-F_]+)\b/g,
+   (m,com,str,ch,kw,ty,io,num)=>{
+     if(com)return '<span class="com">'+com+'</span>';
+     if(str||ch)return '<span class="str">'+m+'</span>';
+     if(kw)return '<span class="kw">'+kw+'</span>';
+     if(ty)return '<span class="ty">'+ty+'</span>';
+     if(io)return '<span class="io">!io</span>';
+     if(num)return '<span class="num">'+num+'</span>';
+     return m;});
+}
+function refresh(){
+  const src=code.value;
+  hl.innerHTML=highlight(src)+'\n';
+  const lines=src.split('\n').length;
+  gutter.innerHTML=Array.from({length:lines},(_,i)=>
+    '<div'+(i+1===errLine?' class="err"':'')+'>'+(i+1)+'</div>').join('');
+  $('tokens').textContent=TokEngine.countTokens(src)+' tokens · '+lines+' lines';
+  $('fns').innerHTML=TokEngine.functions(src).map(f=>
+    '<span class="badge">'+esc(f.name)+(f.io?' <b>!io</b>':'')+'</span>').join(' ');
+  try{asm.textContent=TokEngine.codegen(src,$('target').value,$('opt').value==='opt');}
+  catch(e){asm.textContent='// assembly unavailable until the error is fixed:\n// line '+(e.line||'?')+': '+e.message;}
+  syncScroll();
+}
+function syncScroll(){hl.scrollTop=code.scrollTop;hl.scrollLeft=code.scrollLeft;gutter.scrollTop=code.scrollTop;}
+code.addEventListener('input',()=>{errLine=0;refresh();});
+code.addEventListener('scroll',syncScroll);
+code.addEventListener('keydown',e=>{
+  if(e.key==='Tab'){e.preventDefault();
+    const s=code.selectionStart;code.setRangeText('  ',s,code.selectionEnd,'end');
+    code.dispatchEvent(new Event('input'));}
+  if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();run();}
+});
+function load(name){currentName=name+'.tok';code.value=EXAMPLES[name];errLine=0;refresh();
+  out.innerHTML='<span class="dim">'+esc(currentName)+' loaded. Press Run.</span>';}
+sel.addEventListener('change',()=>load(sel.value));
+$('target').addEventListener('change',refresh);
+$('opt').addEventListener('change',refresh);
+function run(){
+  errLine=0;
+  try{
+    const t0=performance.now();
+    const r=TokEngine.run(code.value);
+    const ms=(performance.now()-t0).toFixed(1);
+    out.innerHTML=esc(r.out)+'<span class="dim">[exit '+r.exit+' · '+ms+' ms in browser]</span>';
+    if(r.line){errLine=r.line;refresh();}
+  }catch(e){
+    errLine=e.line||0;
+    out.innerHTML='<span class="err">line '+(e.line||'?')+': '+esc(e.message)+'</span>';
+    refresh();
+  }
+}
+$('run').addEventListener('click',run);
+$('saveBtn').addEventListener('click',()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([code.value],{type:'text/plain'}));
+  a.download=currentName;a.click();URL.revokeObjectURL(a.href);});
+$('openBtn').addEventListener('click',()=>$('file').click());
+$('file').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  currentName=f.name;code.value=await f.text();errLine=0;refresh();});
+load('fib');
+</script></body></html>
