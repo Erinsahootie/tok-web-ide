@@ -252,6 +252,8 @@ function check(items){
         throw new TokError(e.line,'alloc(T, n) — T is a type, n is i64');
       const t=typeOf(e.args[1],ctx);if(t!=='i64'&&t!=='lit')throw new TokError(e.line,'alloc count must be i64');
       e.elem=e.args[0].name;return '[]'+e.elem;}
+    if(n==='arena_mark'){if(e.args.length)throw new TokError(e.line,'arena_mark() takes no arguments');return 'i64';}
+    if(n==='arena_reset'){const a=argT();if(a.length!==1||(a[0]!=='i64'&&a[0]!=='lit'))throw new TokError(e.line,'arena_reset(mark) takes one argument');return 'void';}
     if(n==='sub'){const a=argT();if(a.length!==3||!a[0].startsWith('[]'))throw new TokError(e.line,'sub(xs, lo, hi) needs a slice and two i64');
       return a[0];}
     if(BUILTINS_IO.has(n)){needIo(ctx,e.line,n);argT();
@@ -271,7 +273,7 @@ function wrap(v,t){ if(t==='i64')return BigInt.asIntN(64,v);
   if(t==='i32')return BigInt.asIntN(32,v); if(t==='u8')return BigInt.asUintN(8,v); return v; }
 function run(src,opts={}){
   const items=parse(src); const {fns}=check(items);
-  let out='',steps=0; const LIMIT=opts.stepLimit||30000000;
+  let out='',steps=0,arenaUsed=0n; const LIMIT=opts.stepLimit||30000000;
   const globals=new Map();
   const slice=(arr,elem,off=0,len=arr.length-off)=>({arr,elem,off,len});
   function ev(e,env){
@@ -309,8 +311,14 @@ function run(src,opts={}){
     if(TYPES.has(n)&&n!=='void')return wrap(ev(e.args[0],env),n);
     if(n==='print'||n==='eprint'){out+=fmt(ev(e.args[0],env),e.argType);return undefined;}
     if(n==='len')return BigInt(ev(e.args[0],env).len);
+    if(n==='arena_mark')return arenaUsed;
+    if(n==='arena_reset'){const m=ev(e.args[0],env);
+      if(m<0n||m>arenaUsed)throw new Trap('trap: bad arena mark',e.line);
+      arenaUsed=m;return undefined;}
     if(n==='alloc'){const cnt=ev(e.args[1],env);
-      if(cnt<0n||cnt>67108864n)throw new Trap('trap: arena exhausted',e.line);
+      const esz={i64:8n,i32:4n,u8:1n,bool:1n}[e.elem]||1n;
+      arenaUsed+=(cnt*esz+15n)/16n*16n;
+      if(cnt<0n||arenaUsed>67108864n)throw new Trap('trap: arena exhausted',e.line);
       const zero=e.elem==='bool'?false:0n;
       return slice(new Array(Number(cnt)).fill(zero),e.elem);}
     if(n==='sub'){const xs=ev(e.args[0],env),lo=ev(e.args[1],env),hi=ev(e.args[2],env);
