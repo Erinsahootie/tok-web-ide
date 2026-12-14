@@ -12,7 +12,7 @@ is for a computer.)
 ## What it does
 
 - Editor with Tok syntax highlighting and line numbers
-- All six Tok examples built in (hello, fib, fizzbuzz, primes,
+- All seven Tok examples built in (hello, fib, fizzbuzz, primes, structs,
   strings, bench)
 - **Run** — real execution in the page: a Tok interpreter in
   JavaScript implementing the implemented subset (i64/i32/u8/bool,
@@ -83,7 +83,7 @@ bench-scale loops (200 000 rounds is native-compiler territory).
 - `template.html` — page shell + AI panel wiring; `build.py` inlines
   engine + AI client + examples (from a sibling `../tok-lang`
   checkout) into `index.html`
-- `test-engine.js` — `node test-engine.js` (36 checks: examples match
+- `test-engine.js` — `node test-engine.js` (47 checks: examples match
   `tokc.py` output exactly, traps, `!io`/type errors, assembly for
   both targets opt/no-opt)
 - `test-ai.js` — `node test-ai.js` (83 checks, mock fetch, no real

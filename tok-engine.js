@@ -2,7 +2,7 @@
 // Implements the implemented Tok subset (see ../SPEC.md). i64/i32/u8 via BigInt wrapping.
 'use strict';
 const TokEngine = (() => {
-const KW = new Set(['fn','ret','if','else','for','in','break','continue','true','false','extern']);
+const KW = new Set(['fn','ret','if','else','for','in','break','continue','true','false','extern','struct','enum','match']);
 const TYPES = new Set(['i64','i32','u8','bool','void']);
 const BUILTINS_IO = new Set(['print','eprint','readfile','writefile','nargs','arg','exit']);
 class TokError extends Error { constructor(line,msg){ super(msg); this.line=line; } }
@@ -36,8 +36,8 @@ function lex(src){
       if(j>=src.length)throw new TokError(line,'unterminated '+(q==='"'?'string':'char'));
       push(q==='"'?'str':'char',out); i=j+1; continue;}
     const two=src.slice(i,i+2);
-    if([':=','==','!=','<=','>=','&&','||','+=','-=','*=','->','..'].includes(two)){push(two,two);i+=2;continue;}
-    if('+-*/%<>=!(){}[],:;'.includes(c)){push(c,c);i++;continue;}
+    if([':=','==','!=','<=','>=','&&','||','+=','-=','*=','->','..','=>'].includes(two)){push(two,two);i+=2;continue;}
+    if('+-*/%<>=!(){}[],:;.'.includes(c)){push(c,c);i++;continue;}
     throw new TokError(line,'unexpected character '+JSON.stringify(c));
   }
   toks.push({t:'eof',v:'',line});
@@ -52,8 +52,10 @@ function parse(src){
   const expect=(t)=>{const k=next(); if(k.t!==t)throw new TokError(k.line,'expected '+t+' but found '+(k.v||k.t)); return k;};
   const accept=(t)=>{if(peek().t===t){p++;return true;}return false;};
   function parseType(){
-    if(accept('[')){expect(']');return '[]'+parseType();}
-    const k=next(); if(!TYPES.has(k.v))throw new TokError(k.line,'expected a type, found '+(k.v||k.t));
+    if(accept('[')){expect(']');const et=parseType();
+      if(et.startsWith('[]'))throw new TokError(peek().line,'nested slices are not in the subset');
+      return '[]'+et;}
+    const k=next(); if(k.t!=='id')throw new TokError(k.line,'expected a type, found '+(k.v||k.t));
     return k.v;
   }
   function parseBlock(){
@@ -88,7 +90,7 @@ function parse(src){
     if(accept(':=')){ if(e.k!=='var')throw new TokError(k.line,':= needs a name on the left');
       return {k:'decl',name:e.name,expr:parseExpr(),line:k.line};}
     for(const op of ['=','+=','-=','*=']) if(accept(op)){
-      if(e.k!=='var'&&e.k!=='index')throw new TokError(k.line,'cannot assign to that');
+      if(e.k!=='var'&&e.k!=='index'&&e.k!=='field')throw new TokError(k.line,'cannot assign to that');
       return {k:'assign',op,target:e,expr:parseExpr(),line:k.line};}
     return {k:'expr',expr:e,line:k.line};
   }
@@ -106,12 +108,39 @@ function parse(src){
   function parsePostfix(){let e=parsePrimary();
     while(true){
       if(accept('[')){const idx=parseExpr();expect(']');e={k:'index',xs:e,idx,line:e.line};}
+      else if(accept('.')){const ft=expect('id');
+        if(accept('(')){const args=[];
+          if(peek().t!==')'){args.push(parseExpr());while(accept(','))args.push(parseExpr());}
+          expect(')');e={k:'dotcall',base:e,name:ft.v,args,line:e.line};}
+        else e={k:'field',base:e,name:ft.v,line:e.line};}
       else if(peek().t==='('&&e.k==='var'){next();const args=[];
         if(peek().t!==')'){args.push(parseExpr());while(accept(','))args.push(parseExpr());}
         expect(')');e={k:'call',name:e.name,args,line:e.line};}
       else break;}
     return e;}
-  function parsePrimary(){const k=next();
+  function parseMatch(k){
+    const scrut=parseExpr();expect('{');const arms=[];
+    while(peek().t!=='}'){
+      if(accept(',')||accept(';'))continue;
+      let variant=null,binding=null;
+      if(!(peek().t==='id'&&peek().v==='_')){variant=expect('id').v;
+        if(accept('(')){const b=expect('id');if(b.v!=='_')binding=b.v;expect(')');}}
+      else next();
+      expect('=>');
+      const isBlock=peek().t==='{';
+      arms.push({variant,binding,isBlock,body:isBlock?parseBlock():parseExpr(),line:k.line});
+      accept(',');accept(';');
+    }
+    expect('}');return {k:'match',scrut,arms,line:k.line};
+  }
+  function parsePrimary(){
+    if(peek().t==='match')return parseMatch(next());
+    if(peek().t==='id'&&toks[p+1].t==='{'&&toks[p+2].t==='id'&&toks[p+3].t===':'){
+      const k=next();next();const fields=[];
+      do{const fn=expect('id').v;expect(':');fields.push({name:fn,expr:parseExpr()});}
+      while(accept(',')&&peek().t!=='}');
+      expect('}');return {k:'structlit',name:k.v,fields,line:k.line};}
+    const k=next();
     if(k.t==='int')return {k:'int',v:k.v,line:k.line};
     if(k.t==='str')return {k:'str',v:k.v,line:k.line};
     if(k.t==='char'){if(k.v.length!==1)throw new TokError(k.line,'char literal must be one character');
@@ -126,7 +155,24 @@ function parse(src){
   const items=[];
   while(peek().t!=='eof'){
     if(accept(';'))continue;
-    if(peek().t==='fn'){const k=next();const name=expect('id').v;expect('(');
+    if(peek().t==='struct'||peek().t==='enum'){const k=next();const name=expect('id').v;
+      expect('{');const members=[];
+      if(peek().t!=='}'){do{const mn=expect('id').v;let mt=null;
+        if(k.t==='struct'){expect(':');mt=parseType();}
+        else if(accept('(')){mt=parseType();expect(')');}
+        members.push({name:mn,type:mt});}while(accept(',')&&peek().t!=='}');}
+      expect('}');accept(';');
+      items.push({k:'type',kind:k.t,name,members,line:k.line});}
+    else if(peek().t==='extern'){next();
+      if(peek().t!=='fn')throw new TokError(peek().line,'expected fn after extern');
+      const k=next();const name=expect('id').v;expect('(');
+      const params=[];
+      if(peek().t!==')'){do{const pn=expect('id').v;expect(':');params.push({name:pn,type:parseType()});}while(accept(','));}
+      expect(')');let ret='void';if(accept('->'))ret=parseType();
+      let io=false; if(accept('!')){const e=expect('id');if(e.v!=='io')throw new TokError(e.line,'unknown effect !'+e.v);io=true;}
+      accept(';');
+      items.push({k:'fn',name,params,ret,io,body:null,extern:true,line:k.line});}
+    else if(peek().t==='fn'){const k=next();const name=expect('id').v;expect('(');
       const params=[];
       if(peek().t!==')'){do{const pn=expect('id').v;expect(':');params.push({name:pn,type:parseType()});}while(accept(','));}
       expect(')');let ret='void';if(accept('->'))ret=parseType();
@@ -143,12 +189,49 @@ function parse(src){
 const RANGES={i64:[-(2n**63n),2n**63n-1n],i32:[-(2n**31n),2n**31n-1n],u8:[0n,255n]};
 function fits(v,t){const r=RANGES[t];return r&&v>=r[0]&&v<=r[1];}
 function check(items){
-  const fns=new Map(),globals=new Map();
+  const fns=new Map(),globals=new Map(),types=new Map();
+  for(const it of items)if(it.k==='type'){
+    if(types.has(it.name))throw new TokError(it.line,'duplicate type '+it.name);
+    if(!it.members.length)throw new TokError(it.line,it.kind+' '+it.name+' needs a member');
+    const seen=new Set();
+    for(const m of it.members){if(seen.has(m.name))throw new TokError(it.line,'duplicate field/variant '+m.name);
+      seen.add(m.name);}
+    types.set(it.name,it);}
+  const isAgg=t=>types.has(t);
+  function sizeOf(t,seen=new Set()){
+    if(t==='i64')return 8; if(t==='i32')return 4; if(t==='u8'||t==='bool')return 1;
+    if(t.startsWith('[]'))return 16;
+    const d=types.get(t); if(!d)throw new TokError(1,'unknown type '+t);
+    if(d.size!==undefined)return d.size;
+    if(seen.has(t))throw new TokError(d.line,t+' contains itself by value (use a slice)');
+    seen.add(t);
+    if(d.kind==='struct'){let off=0,al=1;
+      for(const m of d.members){const a=alignOf(m.type,seen);al=Math.max(al,a);
+        off=Math.ceil(off/a)*a;m.off=off;off+=sizeOf(m.type,seen);}
+      d.align=al;d.size=Math.ceil(off/al)*al;}
+    else{let mx=0;d.members.forEach((m,i)=>{m.tag=i;m.off=8;
+        if(m.type)mx=Math.max(mx,sizeOf(m.type,seen));});
+      d.align=8;d.size=Math.ceil((8+mx)/8)*8;}
+    seen.delete(t);return d.size;}
+  function alignOf(t,seen=new Set()){
+    if(t==='i64'||t.startsWith('[]'))return 8; if(t==='i32')return 4;
+    if(t==='u8'||t==='bool')return 1;
+    const d=types.get(t); if(!d)throw new TokError(1,'unknown type '+t);
+    sizeOf(t,seen);return d.align;}
+  for(const d of types.values()){
+    for(const m of d.members)if(m.type){
+      const base=m.type.startsWith('[]')?m.type.slice(2):m.type;
+      if(!TYPES.has(base)&&!types.has(base))
+        throw new TokError(d.line,'unknown type '+base);}
+    sizeOf(d.name);}
+  function knownType(t,line){const base=t.startsWith('[]')?t.slice(2):t;
+    if(!TYPES.has(base)&&!types.has(base))throw new TokError(line,'unknown type '+base);}
   for(const it of items){
     if(it.k==='fn'){if(fns.has(it.name))throw new TokError(it.line,'duplicate function '+it.name);
       if(it.name.startsWith('__'))throw new TokError(it.line,'names starting __ are reserved');
       fns.set(it.name,it);}
-    else{if(globals.has(it.name))throw new TokError(it.line,'duplicate global '+it.name);
+    else if(it.k==='global'){if(globals.has(it.name))throw new TokError(it.line,'duplicate global '+it.name);
+      if(types.has(it.name))throw new TokError(it.line,it.name+' is a type name');
       globals.set(it.name,{type:null});}}
   if(!fns.has('main'))throw new TokError(1,'no main function');
   const main=fns.get('main');
@@ -159,13 +242,21 @@ function check(items){
     const t=typeOf(it.expr,{scopes:[genv],fn:null,io:true,loop:0});
     it.type=(t==='lit')?'i64':t; genv.set(it.name,it.type); globals.get(it.name).type=it.type;}
   for(const fn of fns.values()){
+    if(types.has(fn.name))throw new TokError(fn.line,fn.name+' is a type name');
+    fn.params.forEach(prm=>knownType(prm.type,fn.line));
+    if(fn.ret!=='void')knownType(fn.ret,fn.line);
+    if(fn.extern){
+      if(isAgg(fn.ret)||fn.params.some(prm=>isAgg(prm.type)))
+        throw new TokError(fn.line,'extern fn cannot take/return struct/enum by value; pass addr(p)');
+      if(fn.ret.startsWith('[]'))throw new TokError(fn.line,'extern fn cannot return a slice');
+      continue;}
     const scope=new Map();
     for(const prm of fn.params){if(scope.has(prm.name))throw new TokError(fn.line,'duplicate parameter '+prm.name);
       scope.set(prm.name,prm.type);}
     checkBlock(fn.body,{scopes:[scope],fn,io:fn.io,loop:0},true);
     if(fn.ret!=='void'&&!alwaysRets(fn.body))
       throw new TokError(fn.line,'function '+fn.name+' can reach its end without ret');}
-  return {fns,globals};
+  return {fns,globals,types};
   function alwaysRets(b){return b.body.some(s=>s.k==='ret'||(s.k==='if'&&s.els&&alwaysRets(s.then)&&alwaysRets(s.els)));}
   function lookup(ctx,name,line){
     for(let i=ctx.scopes.length-1;i>=0;i--)if(ctx.scopes[i].has(name))return ctx.scopes[i].get(name);
@@ -187,7 +278,7 @@ function check(items){
         if(t==='lit'){if(!fits(s.expr.v??0n,tt)&&s.expr.k==='int')throw new TokError(s.line,'literal does not fit in '+tt);t=tt;}
         if(t!==tt)throw new TokError(s.line,'type mismatch: '+tt+' vs '+t+' (no implicit conversions — use '+tt+'(x))');
         s.type=tt;break;}
-      case 'expr':typeOf(s.expr,ctx);break;
+      case 'expr':typeOf(s.expr,{...ctx,matchStmt:true});break;
       case 'ret':{const want=ctx.fn?ctx.fn.ret:'void';
         if(!s.expr){if(want!=='void')throw new TokError(s.line,'ret needs a '+want+' value');}
         else{let t=typeOf(s.expr,ctx);if(t==='lit')t=want;
@@ -234,6 +325,79 @@ function check(items){
         if(['<','<=','>','>='].includes(e.op)){if(!RANGES[a])throw new TokError(e.line,'comparison needs integers');return 'bool';}
         if(!RANGES[a])throw new TokError(e.line,'arithmetic needs integers');
         return a;}
+      case 'field':{
+        if(e.base.k==='var'&&types.has(e.base.name)){
+          let local=false;
+          for(const sc of ctx.scopes)if(sc.has(e.base.name))local=true;
+          if(!local&&!globals.has(e.base.name)){
+            const d=types.get(e.base.name);
+            if(d.kind!=='enum')throw new TokError(e.line,e.base.name+' is not an enum type');
+            const m=d.members.find(m=>m.name===e.name);
+            if(!m)throw new TokError(e.line,e.base.name+' has no variant '+e.name);
+            if(m.type)throw new TokError(e.line,'variant '+e.name+' needs a payload: '+e.base.name+'.'+e.name+'(value)');
+            e.member=m;return e.base.name;}}
+        const bt=typeOf(e.base,ctx);const d=types.get(bt);
+        if(!d||d.kind!=='struct')throw new TokError(e.line,'field access needs a struct value');
+        const m=d.members.find(m=>m.name===e.name);
+        if(!m)throw new TokError(e.line,bt+' has no field '+e.name);
+        e.member=m;return m.type;}
+      case 'dotcall':{
+        if(e.base.k!=='var'||!types.has(e.base.name))
+          throw new TokError(e.line,'variant construction is Enum.Variant(value)');
+        const d=types.get(e.base.name);
+        if(d.kind!=='enum')throw new TokError(e.line,e.base.name+' is not an enum type');
+        const m=d.members.find(m=>m.name===e.name);
+        if(!m)throw new TokError(e.line,e.base.name+' has no variant '+e.name);
+        if(!m.type)throw new TokError(e.line,'variant '+e.name+' has no payload: write '+e.base.name+'.'+e.name);
+        if(e.args.length!==1)throw new TokError(e.line,'variant takes one payload');
+        let t=typeOf(e.args[0],ctx);if(t==='lit')t=m.type;
+        if(t!==m.type)throw new TokError(e.line,'variant payload: '+m.type+' vs '+t);
+        e.member=m;return e.base.name;}
+      case 'structlit':{
+        const d=types.get(e.name);
+        if(!d||d.kind!=='struct')throw new TokError(e.line,e.name+' is not a struct type');
+        const seen=new Set();
+        for(const f of e.fields){
+          const m=d.members.find(m=>m.name===f.name);
+          if(!m)throw new TokError(e.line,e.name+' has no field '+f.name);
+          if(seen.has(f.name))throw new TokError(e.line,'duplicate field '+f.name);
+          seen.add(f.name);
+          let t=typeOf(f.expr,ctx);if(t==='lit')t=m.type;
+          if(t!==m.type)throw new TokError(f.expr.line,'field '+f.name+': '+m.type+' vs '+t);}
+        if(seen.size!==d.members.length)
+          throw new TokError(e.line,e.name+' literal is missing field(s)');
+        return e.name;}
+      case 'match':{
+        const statement=!!ctx.matchStmt;ctx={...ctx,matchStmt:false};
+        const st=typeOf(e.scrut,ctx);const d=types.get(st);
+        if(!d||d.kind!=='enum')throw new TokError(e.line,'match needs an enum value');
+        e.enumType=st;
+        const seen=new Set();let wildcard=false,result=null;
+        e.arms.forEach((arm,ai)=>{
+          let payload=null;
+          if(arm.variant===null){if(ai!==e.arms.length-1)throw new TokError(e.line,'match _ arm must be last');
+            wildcard=true;}
+          else{const m=d.members.find(m=>m.name===arm.variant);
+            if(!m)throw new TokError(e.line,st+' has no variant '+arm.variant);
+            if(seen.has(arm.variant))throw new TokError(e.line,'duplicate match arm '+arm.variant);
+            seen.add(arm.variant);payload=m.type;arm.member=m;
+            if(arm.binding&&!payload)throw new TokError(e.line,'variant '+arm.variant+' has no payload to bind');}
+          const scope=new Map();
+          if(arm.binding)scope.set(arm.binding,payload);
+          const actx={...ctx,scopes:[...ctx.scopes,scope]};
+          if(arm.isBlock){
+            if(!statement)throw new TokError(e.line,'match with block arms is a statement');
+            checkBlock(arm.body,actx,false);}
+          else{let t=typeOf(arm.body,actx);
+            if(!statement){
+              if(result===null)result=t==='lit'?'i64':t;
+              else if(t==='lit'){if(!RANGES[result])throw new TokError(e.line,'match arms have different types');}
+              else if(t!==result)throw new TokError(e.line,'match arms differ: '+result+' vs '+t);}}
+        });
+        if(!wildcard&&seen.size!==d.members.length){
+          const missing=d.members.filter(m=>!seen.has(m.name)).map(m=>m.name);
+          throw new TokError(e.line,'match on '+st+' is not exhaustive: missing '+missing.join(', ')+' (or add a _ arm)');}
+        return result===null?'void':result;}
       case 'call':return callType(e,ctx);
     }
     throw new TokError(e.line,'bad expression');}
@@ -248,7 +412,13 @@ function check(items){
       if(!['i64','i32','u8','bool','[]u8','lit'].includes(a[0]))throw new TokError(e.line,'cannot print '+a[0]);
       e.argType=a[0]==='lit'?'i64':a[0];return 'void';}
     if(n==='len'){const a=argT();if(a.length!==1||!a[0].startsWith('[]'))throw new TokError(e.line,'len needs a slice');return 'i64';}
-    if(n==='alloc'){if(e.args.length!==2||e.args[0].k!=='var'||!TYPES.has(e.args[0].name)||e.args[0].name==='void')
+    if(n==='addr'){if(e.args.length!==1)throw new TokError(e.line,'addr(x) takes one argument');
+      const t=typeOf(e.args[0],ctx);
+      if(!t.startsWith('[]')&&!types.has(t)&&e.args[0].k!=='field'&&e.args[0].k!=='index')
+        throw new TokError(e.line,'addr(x) needs a slice, struct/enum, field or element');
+      return 'i64';}
+    if(n==='alloc'){if(e.args.length!==2||e.args[0].k!=='var'||
+        (!TYPES.has(e.args[0].name)&&!types.has(e.args[0].name))||e.args[0].name==='void')
         throw new TokError(e.line,'alloc(T, n) — T is a type, n is i64');
       const t=typeOf(e.args[1],ctx);if(t!=='i64'&&t!=='lit')throw new TokError(e.line,'alloc count must be i64');
       e.elem=e.args[0].name;return '[]'+e.elem;}
@@ -272,10 +442,25 @@ function check(items){
 function wrap(v,t){ if(t==='i64')return BigInt.asIntN(64,v);
   if(t==='i32')return BigInt.asIntN(32,v); if(t==='u8')return BigInt.asUintN(8,v); return v; }
 function run(src,opts={}){
-  const items=parse(src); const {fns}=check(items);
+  const items=parse(src); const {fns,types}=check(items);
   let out='',steps=0,arenaUsed=0n; const LIMIT=opts.stepLimit||30000000;
   const globals=new Map();
   const slice=(arr,elem,off=0,len=arr.length-off)=>({arr,elem,off,len});
+  const copyValue=v=>{
+    if(v&&v.__agg){const c={__agg:v.__agg};
+      if(v.fields){c.fields={};for(const k in v.fields)c.fields[k]=copyValue(v.fields[k]);}
+      if('variant' in v){c.variant=v.variant;c.payload=copyValue(v.payload);}
+      return c;}
+    return v;};
+  const zeroValue=t=>{
+    const d=types.get(t);
+    if(d){if(d.kind==='struct'){const fields={};
+        for(const m of d.members)fields[m.name]=zeroValue(m.type);
+        return {__agg:t,fields};}
+      const m=d.members[0];
+      return {__agg:t,variant:m.name,payload:m.type?zeroValue(m.type):undefined};}
+    if(t.startsWith('[]'))return slice([],t.slice(2));
+    return t==='bool'?false:0n;};
   function ev(e,env){
     if(++steps>LIMIT)throw new Trap('stopped: step limit in the web IDE (bench-scale loops belong in the native compiler)',e.line);
     switch(e.k){
@@ -286,8 +471,25 @@ function run(src,opts={}){
       case 'var':{for(let i=env.length-1;i>=0;i--)if(env[i].has(e.name))return env[i].get(e.name);
         return globals.get(e.name);}
       case 'arr':{const arr=e.elems.map(el=>{const v=ev(el,env);
-          return typeof v==='bigint'?wrap(v,e.elem):v;});
+          return typeof v==='bigint'?wrap(v,e.elem):copyValue(v);});
         return slice(arr,e.elem);}
+      case 'field':{
+        if(e.member&&e.member.tag!==undefined&&e.base.k==='var'&&types.has(e.base.name))
+          return {__agg:e.base.name,variant:e.name,payload:undefined};
+        return ev(e.base,env).fields[e.name];}
+      case 'dotcall':return {__agg:e.base.name,variant:e.name,
+        payload:copyValue(ev(e.args[0],env))};
+      case 'structlit':{const fields={};
+        for(const f of e.fields)fields[f.name]=copyValue(ev(f.expr,env));
+        return {__agg:e.name,fields};}
+      case 'match':{const v=ev(e.scrut,env);
+        for(const arm of e.arms){
+          if(arm.variant===null||arm.variant===v.variant){
+            const scope=new Map();
+            if(arm.binding)scope.set(arm.binding,copyValue(v.payload));
+            if(arm.isBlock){execBlock(arm.body,[...env,scope],false);return undefined;}
+            return ev(arm.body,[...env,scope]);}}
+        return undefined;}
       case 'index':{const xs=ev(e.xs,env),i=ev(e.idx,env);
         if(i<0n||i>=BigInt(xs.len))throw new Trap('trap: index out of bounds',e.line);
         return xs.arr[xs.off+Number(i)];}
@@ -311,16 +513,21 @@ function run(src,opts={}){
     if(TYPES.has(n)&&n!=='void')return wrap(ev(e.args[0],env),n);
     if(n==='print'||n==='eprint'){out+=fmt(ev(e.args[0],env),e.argType);return undefined;}
     if(n==='len')return BigInt(ev(e.args[0],env).len);
+    if(n==='addr'){const a=e.args[0];
+      // browser has no real addresses; stable fake base + field
+      // offsets, so layout arithmetic (addr(e.x)-addr(e)) works
+      const fake=x=>x.k==='field'?fake(x.base)+BigInt(x.member.off||0):4096n;
+      ev(a,env);return fake(a);}
     if(n==='arena_mark')return arenaUsed;
     if(n==='arena_reset'){const m=ev(e.args[0],env);
       if(m<0n||m>arenaUsed)throw new Trap('trap: bad arena mark',e.line);
       arenaUsed=m;return undefined;}
     if(n==='alloc'){const cnt=ev(e.args[1],env);
-      const esz={i64:8n,i32:4n,u8:1n,bool:1n}[e.elem]||1n;
+      const esz=BigInt({i64:8,i32:4,u8:1,bool:1}[e.elem]||
+        (types.get(e.elem)?types.get(e.elem).size:16));
       arenaUsed+=(cnt*esz+15n)/16n*16n;
       if(cnt<0n||arenaUsed>67108864n)throw new Trap('trap: arena exhausted',e.line);
-      const zero=e.elem==='bool'?false:0n;
-      return slice(new Array(Number(cnt)).fill(zero),e.elem);}
+      return slice(Array.from({length:Number(cnt)},()=>zeroValue(e.elem)),e.elem);}
     if(n==='sub'){const xs=ev(e.args[0],env),lo=ev(e.args[1],env),hi=ev(e.args[2],env);
       if(lo<0n||hi<lo||hi>BigInt(xs.len))throw new Trap('trap: index out of bounds',e.line);
       return slice(xs.arr,xs.elem,xs.off+Number(lo),Number(hi-lo));}
@@ -330,13 +537,15 @@ function run(src,opts={}){
     if(n==='exit')throw new Ret(ev(e.args[0],env));
     const fn=fns.get(n); const scope=new Map();
     fn.params.forEach((prm,i)=>{let v=ev(e.args[i],env);
-      if(typeof v==='bigint')v=wrap(v,prm.type); scope.set(prm.name,v);});
+      if(typeof v==='bigint')v=wrap(v,prm.type); scope.set(prm.name,copyValue(v));});
     try{execBlock(fn.body,[scope],true);}catch(r){if(r instanceof Ret){
-      return typeof r.v==='bigint'?wrap(r.v,fn.ret):r.v;}throw r;}
+      return typeof r.v==='bigint'?wrap(r.v,fn.ret):copyValue(r.v);}throw r;}
     return undefined;}
   function assign(target,val,env,line){
+    val=copyValue(val);
     if(target.k==='var'){for(let i=env.length-1;i>=0;i--)if(env[i].has(target.name)){env[i].set(target.name,val);return;}
       globals.set(target.name,val);return;}
+    if(target.k==='field'){ev(target.base,env).fields[target.name]=val;return;}
     const xs=ev(target.xs,env),i=ev(target.idx,env);
     if(i<0n||i>=BigInt(xs.len))throw new Trap('trap: index out of bounds',line);
     xs.arr[xs.off+Number(i)]=val;}
@@ -348,7 +557,7 @@ function run(src,opts={}){
     switch(s.k){
       case 'block':execBlock(s,env,false);break;
       case 'decl':{let v=ev(s.expr,env);if(typeof v==='bigint')v=wrap(v,s.type);
-        env[env.length-1].set(s.name,v);break;}
+        env[env.length-1].set(s.name,copyValue(v));break;}
       case 'assign':{let v=ev(s.expr,env);
         if(s.op!=='='){const cur=ev(s.target,env);
           v=s.op==='+='?cur+v:s.op==='-='?cur-v:cur*v;}
@@ -362,7 +571,7 @@ function run(src,opts={}){
         for(let i=lo;i<hi;i++){try{execBlock(s.body,[...env,new Map([[s.name,i]])],true);}
           catch(r){if(r instanceof Brk)break;if(!(r instanceof Cont))throw r;}}break;}
       case 'forslice':{const xs=ev(s.xs,env);
-        for(let i=0;i<xs.len;i++){try{execBlock(s.body,[...env,new Map([[s.name,xs.arr[xs.off+i]]])],true);}
+        for(let i=0;i<xs.len;i++){try{execBlock(s.body,[...env,new Map([[s.name,copyValue(xs.arr[xs.off+i])]])],true);}
           catch(r){if(r instanceof Brk)break;if(!(r instanceof Cont))throw r;}}break;}
       case 'forcond':while(ev(s.cond,env)){try{execBlock(s.body,env,false);}
           catch(r){if(r instanceof Brk)break;if(!(r instanceof Cont))throw r;}}break;
@@ -371,7 +580,7 @@ function run(src,opts={}){
     }}
   try{
     for(const it of items)if(it.k==='global'){let v=ev(it.expr,[]);
-      if(typeof v==='bigint')v=wrap(v,it.type); globals.set(it.name,v);}
+      if(typeof v==='bigint')v=wrap(v,it.type); globals.set(it.name,copyValue(v));}
     const main=fns.get('main');
     try{execBlock(main.body,[new Map()],true);}
     catch(r){if(r instanceof Ret)return {out,exit:Number(r.v??0n)};throw r;}
@@ -390,7 +599,7 @@ function fold(e){ // constant folding for optimised view; never folds a trap
     return {...e,l,r};}
   return e;}
 function codegen(src,target,opt){
-  const items=parse(src); const {fns}=check(items);
+  const items=parse(src); const {fns,types}=check(items);
   const rv=target==='riscv';
   const L=[]; let label=0;
   const srcLines=src.split('\n');
@@ -440,6 +649,24 @@ function codegen(src,target,opt){
         else{ if(e.op==='/'||e.op==='%')emit('# div-by-zero check or trap');
           emit('  '+ops[e.op].replace(/\n/g,'\n  '));}
         break;}
+      case 'field':{
+        if(e.member&&e.member.tag!==undefined&&e.base.k==='var'&&types.has(e.base.name)){
+          emit(`  # ${e.base.name}.${e.name}: alloc ${types.get(e.base.name).size} bytes, tag ${e.member.tag} at offset 0`);break;}
+        expr(e.base,env);
+        emit(`  # field .${e.name} at offset ${e.member.off} (C layout)`);
+        emit(rv?`  ld ${A}, ${e.member.off}(${A})`:`  mov ${A}, [${A} + ${e.member.off}]`);break;}
+      case 'dotcall':expr(e.args[0],env);
+        emit(`  # ${e.base.name}.${e.name}: tag ${e.member.tag} at offset 0, payload at offset 8`);break;
+      case 'structlit':emit(`  # ${e.name} literal: alloc ${types.get(e.name).size} bytes (C layout)`);
+        e.fields.forEach(f=>{expr(f.expr,env);emit(`  # store .${f.name}`);});break;
+      case 'match':{const id=++label;expr(e.scrut,env);
+        emit(`  # match ${e.enumType}: load tag at offset 0, compare per arm`);
+        e.arms.forEach((arm,i)=>{
+          emit(arm.variant===null?'  # _ arm':`  # ${arm.variant} arm: cmp tag, ${arm.member.tag}`);
+          if(arm.isBlock)stmt(arm.body,env,{fn:'match'});
+          else expr(arm.body,env);
+          emit(rv?`  j .Lmatch${id}`:`  jmp .Lmatch${id}`);});
+        emit(`.Lmatch${id}:`);break;}
       case 'arr':emit(`  # array literal: alloc ${e.elems.length} x ${e.elem} in arena, store elements`);
         e.elems.forEach((el,i)=>{expr(el,env);emit(`  # store element ${i}`);});break;
       case 'call':{
@@ -481,10 +708,13 @@ function codegen(src,target,opt){
       case 'continue':emit((rv?'  j ':'  jmp ')+ctx.cont);break;
     }}
   for(const it of items){
+    if(it.k==='type'){comment(it.line);
+      emit(`# ${it.kind} ${it.name}: ${it.size} bytes, align ${it.align} (C layout)`);continue;}
     if(it.k==='global'){comment(it.line);emit(`# global ${it.name}: ${it.type} (initialised before main)`);continue;}
     emit('');emit((rv?'':'')+it.name+':'+(it.io?'  # !io':''));
     emit(rv?'  addi sp, sp, -64\n  sd ra, 56(sp)\n  sd s0, 48(sp)\n  addi s0, sp, 64'
            :'  push rbp\n  mov rbp, rsp\n  sub rsp, 64');
+    if(it.extern){emit(`  # extern fn ${it.name} (C ABI; struct/enum by value not allowed, use addr())`);continue;}
     const env=new Map();it.params.forEach((prm,i)=>env.set(prm.name,-8*(i+1)));
     stmt(it.body,env,{fn:it.name});
     emit('.Lret_'+it.name+':');
