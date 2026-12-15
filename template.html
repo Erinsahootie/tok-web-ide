@@ -118,10 +118,21 @@ Host builtins (readfile/writefile/argv) fail in a defined way in the browser, li
       <button id="aiSettingsBtn">Settings</button>
       <button id="aiClose" aria-label="Close AI panel">×</button></div>
     <div id="aiSettings">
+      <label>Model preset
+        <select id="aiPreset">
+          <option value="">Custom / pick a preset…</option>
+        </select></label>
+      <div class="note">A preset fills provider, model and endpoint
+      below (standard API model IDs, e.g. Claude Opus 5.5 →
+      claude-opus-5-5). The model field stays editable — if your
+      key cannot use that model, the provider will say so; edit it
+      to whatever your account offers.</div>
       <label>Provider
         <select id="aiProvider">
           <option value="anthropic">Anthropic Claude (your API key)</option>
           <option value="openai">OpenAI-compatible (your API key)</option>
+          <option value="gemini">Google Gemini (your API key)</option>
+          <option value="deepseek">DeepSeek (your API key)</option>
           <option value="ollama">Ollama (local, no key)</option>
         </select></label>
       <label>Model <input id="aiModel" autocomplete="off" spellcheck="false"></label>
@@ -129,7 +140,7 @@ Host builtins (readfile/writefile/argv) fail in a defined way in the browser, li
         <input id="aiEndpoint" autocomplete="off" spellcheck="false"></label>
       <label id="aiKeyRow">API key
         <input id="aiKey" type="password" autocomplete="off" spellcheck="false"
-          placeholder="sk-…"></label>
+          placeholder="paste your API key"></label>
       <div class="note">Your key is kept only in this browser's localStorage —
       never in this file, never in a saved .tok (Save .tok saves code only).
       Code you send goes to the provider you pick; with Ollama it stays on
@@ -260,7 +271,8 @@ function aiFillForm(){
   $('aiEndpoint').value=s.endpoint;$('aiKey').value=s.apiKey;
   $('aiKeyRow').style.display=TokAI.PROVIDERS[aiCurrent].needsKey?'':'none';
   $('aiEndpointLabel').textContent=aiCurrent==='anthropic'?'Endpoint (Messages API URL)'
-    :aiCurrent==='openai'?'Base URL (/chat/completions is added)'
+    :(aiCurrent==='openai'||aiCurrent==='deepseek')?'Base URL (/chat/completions is added)'
+    :aiCurrent==='gemini'?'API base (/models/<model>:generateContent is added)'
     :'Ollama address (/api/chat is added)';
   aiUpdateStatus();
 }
@@ -293,7 +305,7 @@ function aiOpen(open){
     }else{
       $('aiSettings').classList.add('open');
       aiMsg('sys','No AI set up yet — the IDE works fully without it. To use AI, either '+
-        'paste your own Anthropic or OpenAI-compatible API key above (kept only in this '+
+        'paste your own Anthropic, OpenAI-compatible, Google Gemini or DeepSeek API key above (kept only in this '+
         'browser), or pick Ollama and run a local model (ollama serve, then ollama pull '+
         TokAI.PROVIDERS.ollama.model+') so code never leaves this computer.');
     }
@@ -306,9 +318,22 @@ $('aiSettingsBtn').addEventListener('click',()=>$('aiSettings').classList.toggle
 $('aiProvider').addEventListener('change',e=>{
   const s=aiFormSettings();
   aiStore.byProvider[aiCurrent]={model:s.model,endpoint:s.endpoint,apiKey:s.apiKey};
-  aiCurrent=e.target.value;aiFillForm();});
+  aiCurrent=e.target.value;$('aiPreset').value='';aiFillForm();});
+for(const p of TokAI.PRESETS){
+  const o=document.createElement('option');
+  o.value=p.label;o.textContent=p.label;$('aiPreset').appendChild(o);}
+$('aiPreset').addEventListener('change',e=>{
+  const filled=TokAI.applyPreset(e.target.value);
+  if(!filled)return;
+  const s=aiFormSettings();
+  aiStore.byProvider[aiCurrent]={model:s.model,endpoint:s.endpoint,apiKey:s.apiKey};
+  aiCurrent=filled.provider;
+  const saved=aiStore.byProvider[aiCurrent]||{};
+  aiStore.byProvider[aiCurrent]={model:filled.model,
+    endpoint:filled.endpoint,apiKey:saved.apiKey||''};
+  aiFillForm();});
 for(const id of ['aiModel','aiEndpoint','aiKey'])
-  $(id).addEventListener('input',aiUpdateStatus);
+  $(id).addEventListener('input',()=>{$('aiPreset').value='';aiUpdateStatus();});
 $('aiSaveSettings').addEventListener('click',()=>{
   aiSaveSettings();
   aiMsg('sys',TokAI.isConfigured(aiFormSettings())

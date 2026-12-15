@@ -122,9 +122,43 @@ const PROVIDERS = {
     model: 'claude-sonnet-4-5', endpoint: 'https://api.anthropic.com/v1/messages' },
   openai: { label: 'OpenAI-compatible', needsKey: true,
     model: 'gpt-4o-mini', endpoint: 'https://api.openai.com/v1' },
+  gemini: { label: 'Google Gemini', needsKey: true,
+    model: 'gemini-2.5-flash',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta' },
+  deepseek: { label: 'DeepSeek', needsKey: true,
+    model: 'deepseek-flash', endpoint: 'https://api.deepseek.com' },
   ollama: { label: 'Ollama (local)', needsKey: false,
     model: 'qwen2.5-coder', endpoint: 'http://localhost:11434' },
 };
+
+// Model presets, in the order Erin asked for them. A preset only
+// fills provider + model + endpoint; the model field stays editable
+// and the provider may still reject a model your key cannot use
+// (edit the field to whatever your account offers). IDs checked
+// against provider listings 2026-12-15; DeepSeek's API alias for
+// V4.1 Flash is deepseek-flash.
+const PRESETS = [
+  { label: 'Claude Opus 5.5', provider: 'anthropic',
+    model: 'claude-opus-5-5' },
+  { label: 'GPT-6.2 Sol', provider: 'openai', model: 'gpt-6.2-sol' },
+  { label: 'Claude Fable 5.2', provider: 'anthropic',
+    model: 'claude-fable-5-2' },
+  { label: 'Gemini 4 Neon', provider: 'gemini',
+    model: 'gemini-4-neon' },
+  { label: 'DeepSeek V4.1 Flash', provider: 'deepseek',
+    model: 'deepseek-flash' },
+];
+
+// Preset (object or exact label) -> settings to fill the form with,
+// or null. Never carries a key: the caller keeps the saved key for
+// that provider.
+function applyPreset(preset) {
+  const p = typeof preset === 'string'
+    ? PRESETS.find(x => x.label === preset) : preset;
+  if (!p || !PROVIDERS[p.provider]) return null;
+  return { provider: p.provider, model: p.model,
+           endpoint: PROVIDERS[p.provider].endpoint };
+}
 
 function normalizeSettings(s) {
   s = s || {};
@@ -179,7 +213,8 @@ function buildRequest(settings, messages, opts) {
               system, messages: msgs, stream },
     };
   }
-  if (s.provider === 'openai') {
+  if (s.provider === 'openai' || s.provider === 'deepseek') {
+    // DeepSeek speaks the OpenAI chat-completions shape.
     return {
       url: joinUrl(s.endpoint, '/chat/completions'), method: 'POST',
       headers: { 'content-type': 'application/json',
@@ -187,6 +222,34 @@ function buildRequest(settings, messages, opts) {
       body: { model: s.model,
               messages: [{ role: 'system', content: system }].concat(msgs),
               stream },
+    };
+  }
+  if (s.provider === 'gemini') {
+    // Endpoint is the API base; model + method go in the path.
+    // A full ...:generateContent URL is used verbatim. The key
+    // travels in the x-goog-api-key header, never in the URL.
+    const model = s.model.replace(/^models\//, '');
+    let url;
+    if (/:(stream)?generateContent/.test(s.endpoint)) {
+      url = s.endpoint;
+      if (stream && !/[?&]alt=sse/.test(url))
+        url += (url.includes('?') ? '&' : '?') + 'alt=sse';
+    } else {
+      url = s.endpoint + '/models/' + encodeURIComponent(model) +
+        (stream ? ':streamGenerateContent?alt=sse' : ':generateContent');
+    }
+    return {
+      url, method: 'POST',
+      headers: { 'content-type': 'application/json',
+                 'x-goog-api-key': s.apiKey },
+      body: {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: msgs.map(m => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: m.content }],
+        })),
+        generationConfig: { maxOutputTokens: opts.maxTokens || 4096 },
+      },
     };
   }
   return { // ollama
@@ -207,17 +270,38 @@ function providerMessage(data) {
   return '';
 }
 
+// Gemini candidates[0].content.parts[] text, skipping thought parts.
+function geminiText(data) {
+  const c = data && data.candidates && data.candidates[0];
+  const parts = (c && c.content && c.content.parts) || [];
+  return parts.filter(p => p && p.text && !p.thought)
+    .map(p => p.text).join('');
+}
+
 function parseResponse(provider, data) {
   const msg = providerMessage(data);
-  if (msg && !(data && (data.content || data.choices ||
+  if (msg && !(data && (data.content || data.choices || data.candidates ||
       (data.message && typeof data.message === 'object'))))
     throw new Error(mapError(provider, 0, msg));
   let text = '';
+  if (provider === 'gemini') {
+    text = geminiText(data);
+    if (!text) {
+      const fb = data && data.promptFeedback;
+      const c = data && data.candidates && data.candidates[0];
+      if (fb && fb.blockReason)
+        throw new Error('Google Gemini blocked that prompt (' +
+          fb.blockReason + '). Reword it and try again.');
+      if (c && c.finishReason && c.finishReason !== 'STOP')
+        throw new Error('Google Gemini stopped early (' + c.finishReason +
+          ') with no usable reply. Try again, or shorten the code sent.');
+    }
+  } else
   if (provider === 'anthropic') {
     const blocks = (data && data.content) || [];
     text = blocks.filter(b => b && b.type === 'text')
       .map(b => b.text || '').join('');
-  } else if (provider === 'openai') {
+  } else if (provider === 'openai' || provider === 'deepseek') {
     const c = data && data.choices && data.choices[0];
     text = (c && c.message && c.message.content) || '';
   } else {
@@ -240,14 +324,16 @@ function parseStreamChunk(provider, line) {
   if (data && data.type === 'error')
     throw new Error(mapError(provider, 0, providerMessage(data) || 'stream error'));
   const msg = providerMessage(data);
-  if (msg && provider === 'ollama' && !(data.message && data.message.content))
+  if (msg && (provider === 'ollama' || provider === 'gemini') &&
+      !(data.message && data.message.content) && !geminiText(data))
     throw new Error(mapError(provider, 0, msg));
+  if (provider === 'gemini') return geminiText(data);
   if (provider === 'anthropic') {
     if (data.type === 'content_block_delta' && data.delta &&
         data.delta.type === 'text_delta') return data.delta.text || '';
     return '';
   }
-  if (provider === 'openai') {
+  if (provider === 'openai' || provider === 'deepseek') {
     const c = data.choices && data.choices[0];
     return (c && c.delta && c.delta.content) || '';
   }
@@ -275,6 +361,12 @@ function mapError(provider, status, detail, settings) {
   const s = settings ? normalizeSettings(settings) : null;
   const name = PROVIDERS[provider] ? PROVIDERS[provider].label : 'the AI provider';
   const extra = detail ? ' (' + String(detail).slice(0, 200) + ')' : '';
+  // Gemini reports a bad key as HTTP 400 API_KEY_INVALID, not 401.
+  if (provider === 'gemini' &&
+      /api key not valid|API_KEY_INVALID/i.test(String(detail || '')))
+    return 'That API key was rejected by Google Gemini. Check the key ' +
+      'in AI settings — it must be a Gemini API key from Google AI ' +
+      'Studio, with no spaces.' + extra;
   if (status === 401 || status === 403)
     return 'That API key was rejected by ' + name + '. Check the key in AI ' +
       'settings — no spaces, and it must belong to that provider.' + extra;
@@ -303,8 +395,8 @@ function mapError(provider, status, detail, settings) {
   }
   return 'Could not reach ' + name + ' from the browser. Check your ' +
     'connection and the endpoint; some OpenAI-compatible endpoints block ' +
-    'browser calls (CORS) — Anthropic and OpenAI allow them, many proxies ' +
-    'do not. Nothing was sent anywhere else.';
+    'browser calls (CORS) — Anthropic, OpenAI and Google Gemini allow ' +
+    'them, many proxies do not. Nothing was sent anywhere else.';
 }
 
 // First ```tok block, else first fenced block, else bare Tok-looking text.
@@ -481,7 +573,8 @@ async function chat(settings, messages, opts) {
   return text;
 }
 
-return { SYSTEM_PROMPT, PROVIDERS, normalizeSettings, validateSettings,
+return { SYSTEM_PROMPT, PROVIDERS, PRESETS, applyPreset,
+  normalizeSettings, validateSettings,
   isConfigured, buildRequest, parseResponse, parseStreamChunk,
   createStreamParser, mapError, extractCode, askPrompt, generatePrompt,
   explainPrompt, fixPrompt, explainAsmPrompt, applyInsert, applyReplaceAll,

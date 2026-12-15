@@ -39,7 +39,20 @@ is for a computer.)
 
 ## AI setup (optional — the IDE works fully without it)
 
-Bring your own key, or run a model locally. Open ✦ AI → Settings:
+Bring your own key, or run a model locally. Open ✦ AI → Settings.
+Pick a **model preset** to fill provider + model + endpoint in one
+go, or set them by hand. Presets use each provider's standard API
+model ID; the model field stays editable afterwards, and if your
+key cannot use that model the provider will reject it — edit the
+field to whatever your account offers.
+
+| Preset | Provider | API model ID |
+|---|---|---|
+| Claude Opus 5.5 | Anthropic | `claude-opus-5-5` |
+| GPT-6.2 Sol | OpenAI-compatible | `gpt-6.2-sol` |
+| Claude Fable 5.2 | Anthropic | `claude-fable-5-2` |
+| Gemini 4 Neon | Google Gemini | `gemini-4-neon` |
+| DeepSeek V4.1 Flash | DeepSeek | `deepseek-flash` |
 
 - **Anthropic Claude** — paste your Anthropic API key. Called directly
   from the browser (Messages API, with Anthropic's
@@ -48,9 +61,20 @@ Bring your own key, or run a model locally. Open ✦ AI → Settings:
 - **OpenAI-compatible** — paste a key and set the base URL
   (`/chat/completions` is added); default `https://api.openai.com/v1`,
   model `gpt-4o-mini`. Works with OpenAI and compatible gateways —
-  but some proxies block browser calls (CORS); Anthropic and OpenAI
-  allow them. A CORS block shows up as a plain "could not reach"
+  but some proxies block browser calls (CORS); Anthropic, OpenAI
+  and Google Gemini allow them. A CORS block shows up as a plain "could not reach"
   message, not a hang.
+- **Google Gemini** — paste a Gemini API key (create one in
+  [Google AI Studio](https://aistudio.google.com/apikey)). Called
+  directly from the browser (`generativelanguage.googleapis.com`
+  v1beta, key in the `x-goog-api-key` header, never in the URL).
+  Default model `gemini-2.5-flash`, editable (e.g.
+  `gemini-2.5-pro`); endpoint is the API base, or a full
+  `...:generateContent` URL used verbatim.
+- **DeepSeek** — paste a DeepSeek API key. OpenAI-compatible
+  (`https://api.deepseek.com`, `/chat/completions` is added),
+  default model `deepseek-flash` (the API alias for DeepSeek
+  V4.1 Flash), editable.
 - **Ollama (local, no key)** — run `ollama serve`, pull a model
   (`ollama pull qwen2.5-coder`, the default), endpoint defaults to
   `http://localhost:11434`. If this page is served from a website
@@ -64,7 +88,7 @@ access to the browser profile could read the stored key, so use a
 revocable key. Code (and the error / assembly, for those buttons) is
 sent to the provider you pick; with Ollama it never leaves your
 computer. Limits: replies are capped (4096 output tokens on
-Anthropic), assembly sent for explanation is clipped to 12k
+Anthropic and Gemini), assembly sent for explanation is clipped to 12k
 characters, chat history keeps the last 6 exchanges, and the model
 can still write Tok that does not compile — proposals are previewed
 and the Run button is the judge.
@@ -86,7 +110,7 @@ bench-scale loops (200 000 rounds is native-compiler territory).
 - `test-engine.js` — `node test-engine.js` (47 checks: examples match
   `tokc.py` output exactly, traps, `!io`/type errors, assembly for
   both targets opt/no-opt)
-- `test-ai.js` — `node test-ai.js` (83 checks, mock fetch, no real
+- `test-ai.js` — `node test-ai.js` (147 checks, mock fetch, no real
   key: request shape/headers per provider, response + stream parsing,
   error paths, code extraction, insert/fix helpers)
 
