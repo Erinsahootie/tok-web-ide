@@ -1,9 +1,14 @@
 # Changelog — tok-web-ide
 
-Family versioning: semver by stage/round (patch = fixes,
-minor = feature stage, major = breaking), one version across
-the whole Tok family, recorded in `VERSION`. Full family
-changelog: tok-lang `CHANGELOG.md`.
+Family versioning: semver by stage/round (patch = small
+bugfixes, minor = bigger features, major = breaking), family
+version recorded in `VERSION`. Full family changelog:
+tok-lang `CHANGELOG.md`.
+
+## 0.3.0 — 2026-12-21
+
+- Family minor bump to 0.3.0 (header version follows
+  `VERSION`).
 
 ## 0.2.0 — 2026-12-15
 
