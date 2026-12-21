@@ -1,8 +1,10 @@
 # Tok Web IDE
 
 A browser IDE for [Tok](https://github.com/Erinsahootie/tok-lang) — the
-token-efficient language designed for an AI author. Pluto colours
-(#2E2E2E, #434343, #3E88FF, #A1C0EB), less is better, no menu bar.
+token-efficient language designed for an AI author. Bright & Cool
+colours (Vibrant Blue #0339F8, Vibrant Indigo #3C40C6, Violet
+#8F00FF, Turquoise #40E0D0 over cool greys), smooth transitions,
+less is better, no menu bar.
 
 **Use it:** open `index.html` in any browser. It is one self-contained
 file, runs offline, no install, no server. (On an iPad, use the live
@@ -118,7 +120,7 @@ MIT licence — see [LICENSE](LICENSE).
 
 ## Version
 
-Current version: **0.3.0** — family-wide semantic versioning by
+Current version: **0.3.1** — family-wide semantic versioning by
 stage/round (patch = small bugfixes, minor = bigger features,
 major =
 breaking), recorded in `VERSION`; see `CHANGELOG.md` and the

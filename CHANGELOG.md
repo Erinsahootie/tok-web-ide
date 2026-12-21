@@ -5,6 +5,19 @@ bugfixes, minor = bigger features, major = breaking), family
 version recorded in `VERSION`. Full family changelog:
 tok-lang `CHANGELOG.md`.
 
+## 0.3.1 — 2026-12-21
+
+- Bright & Cool restyle (Erin, 2026-12-21): Vibrant Blue
+  #0339F8, Vibrant Indigo #3C40C6, Violet #8F00FF, Turquoise
+  #40E0D0 over cool greys, replacing the old Pluto greys.
+  Gradient header accent, calm indigo→deep-violet selected/
+  primary states with a soft turquoise edge, vibrant hover,
+  Tok Mono code stack, palette syntax colours, smooth
+  transitions, AI panel/message entrance animation, slim
+  gradient scrollbars, turquoise focus rings, and
+  `prefers-reduced-motion` support. CSS-only; layout,
+  functionality and ids unchanged.
+
 ## 0.3.0 — 2026-12-21
 
 - Family minor bump to 0.3.0 (header version follows

@@ -2,7 +2,9 @@
 
 > Browser IDE for Tok, the token-efficient language designed for
 > an AI author. One self-contained HTML file, runs offline, no
-> install. Pluto colours, less is better, no menu bar. MIT.
+> install. Bright & Cool colours (Vibrant Blue #0339F8, Vibrant
+> Indigo #3C40C6, Violet #8F00FF, Turquoise #40E0D0 over cool
+> greys), less is better, no menu bar. MIT.
 
 Open `index.html` in any browser (computer; on iPad use the live
 Space version — Files preview runs no JavaScript). Editor with
