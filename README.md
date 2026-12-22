@@ -107,11 +107,31 @@ bench-scale loops (200 000 rounds is native-compiler territory).
   stream (SSE/NDJSON) parsing, code extraction, plain-word errors,
   insert/diff helpers, condensed Tok system prompt
 - `template.html` — page shell + AI panel wiring; `build.py` inlines
-  engine + AI client + examples (from a sibling `../tok-lang`
+  engine + AI client + ghost trio + examples (from a sibling `../tok-lang`
   checkout) into `index.html`
 - `test-engine.js` — `node test-engine.js` (47 checks: examples match
   `tokc.py` output exactly, traps, `!io`/type errors, assembly for
   both targets opt/no-opt)
+- Ghost autocomplete (rounds AL–AS, **wired flag-off** in
+  round AO): `ghost-seam.js` session/render model +
+  `ghost-settings-ui.js` (`tok-ghost-settings-v1` key) +
+  `ghost-client.js` loopback helper client, inlined by
+  `build.py`; default off, no fetch/timer until enabled,
+  mount in AI settings (`GHOST_PLACEMENT` flips it to the
+  footer). `ghost-helper.js` is the 127.0.0.1-only helper
+  service (refuses without `TOK_GHOST_HELPER=1`). Round AQ:
+  web push spacer prototype behind `GHOST_PUSH_SPACER=false`
+  (gutter blanks + textarea scroll spacer + click remap).
+  Round AR: `proof-ghost-wasm-persistent.js` — persistent
+  `export fn` WASM instance, pack loaded once, arena reset
+  per call, CLI-wasm parity (Node sandbox proof, not wired).
+  Round AS: `ghost-wasm-worker.js` — WASM Worker glue
+  prototype, flag off/not inlined, psm-only (l2r-cache
+  refused by name), lazy pack load, strict protocol.
+  `GHOST_SEAM.md` plan/history, `GHOST_WASM_PRICING.md`
+  backend pricing. Tests: seam 56, settings 28, client 13,
+  helper 29, wiring 32, wasm worker 38
+  (`node test-ghost-*.js`), wasm persistent proof 14
 - `test-ai.js` — `node test-ai.js` (147 checks, mock fetch, no real
   key: request shape/headers per provider, response + stream parsing,
   error paths, code extraction, insert/fix helpers)
@@ -120,7 +140,7 @@ MIT licence — see [LICENSE](LICENSE).
 
 ## Version
 
-Current version: **0.3.1** — family-wide semantic versioning by
+Current version: **0.4.0** — family-wide semantic versioning by
 stage/round (patch = small bugfixes, minor = bigger features,
 major =
 breaking), recorded in `VERSION`; see `CHANGELOG.md` and the

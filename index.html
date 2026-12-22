@@ -79,6 +79,13 @@ white-space:pre;overflow:auto;tab-size:2}
 #hl{pointer-events:none;color:#EDEEF6}
 #code{background:transparent;color:transparent;caret-color:var(--turq);border:0;outline:0;resize:none;width:100%;height:100%}
 #code::selection{background:rgba(64,224,208,.30)}
+.ghost{color:var(--muted);opacity:.75}
+.ghost-settings{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--sec)}
+.ghost-settings select{background:#10101A;color:var(--ink);border:1px solid #3D3D55;border-radius:8px;padding:4px 6px;font:inherit}
+.ghost-hint{margin:0;font-size:12px;color:var(--muted)}
+.ghost-status{margin:0;color:#63D8CC}
+footer .ghost-settings{border-top:0;padding-top:0;flex-direction:row;align-items:center;flex-wrap:wrap}
+footer .ghost-hint{display:none}
 .kw{color:#8FA8FF;font-weight:600}.ty{color:var(--turq)}.str{color:#7FE8C8}
 .num{color:#D9A6FF}.com{color:#8E93A8;font-style:italic}.io{color:var(--turq);font-weight:700}
 #asm,#out{flex:1;min-height:0;margin:0;padding:10px;overflow:auto;scroll-behavior:smooth;
@@ -149,7 +156,7 @@ button:hover,select:hover{transform:none}}
 </style></head><body>
 <div id="app">
 <header>
-  <div class="title">Tok <span>IDE</span> <span style="color:var(--muted);font-size:12px">v0.3.1</span></div>
+  <div class="title">Tok <span>IDE</span> <span style="color:var(--muted);font-size:12px">v0.4.0</span></div>
   <select id="examples" aria-label="Examples"></select>
   <button id="run">▶ Run</button>
   <button id="openBtn">Open .tok</button>
@@ -213,6 +220,7 @@ Host builtins (readfile/writefile/argv) fail in a defined way in the browser, li
       the stored key, so use a key you can revoke.</div>
       <div><button id="aiSaveSettings">Save settings</button></div>
       <div id="aiStatus"></div>
+      <div id="ghostMount"></div>
     </div>
     <div id="aiActions">
       <button id="aiGenerate">Generate</button>
@@ -1555,11 +1563,578 @@ return { SYSTEM_PROMPT, PROVIDERS, PRESETS, applyPreset,
 })();
 if (typeof module !== 'undefined') module.exports = TokAI;
 </script>
+<script>// Ghost autocomplete seam for the web IDE (round AL, 2026-12-22;
+// wired into the page flag-off in round AO -- inlined by
+// build.py, default off, no session/fetch until enabled).
+// It is the pure, testable half of the plan in GHOST_SEAM.md,
+// mirroring the native IDE state machine (ide.tok rounds
+// AE/AG/AI/AJ/AK) and ide_host.py GhostSession so the web
+// wiring round is DOM glue, not a second design.
+//
+// Backend is injected: async ({prefix,suffix,profile}) -> string.
+// The browser has no elf subprocess; candidate backends (local
+// helper, WASM model) are Erin's call -- see GHOST_SEAM.md.
+// No network, no storage, no DOM in this file.
+'use strict';
+const TokGhost = (() => {
+  const DEFAULTS = Object.freeze({
+    enabled: false,          // off until Erin flips it
+    debounceMs: 250,
+    minPrefix: 3,
+    profile: 'psm',          // 'psm' | 'l2r-cache' (AJ: opt-in)
+    render: 'overlay',       // 'overlay' | 'push' (AK; web push
+                             // spacer prototyped AQ, flag-off)
+    maxLines: 6,             // round-AI render cap
+    maxChars: 512,           // suppression cap, as native
+  });
+
+  // Strict settings, native rule: unknown key / bad value =
+  // feature off + named reason, never a guess.
+  function parseSettings(obj) {
+    const s = Object.assign({}, DEFAULTS);
+    if (obj == null) return { settings: s, error: null };
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'enabled' || k === 'push') {
+        if (typeof v !== 'boolean')
+          return { settings: Object.assign({}, DEFAULTS),
+                   error: k + ' must be true or false' };
+        if (k === 'enabled') s.enabled = v;
+        else s.render = v ? 'push' : 'overlay';
+      } else if (k === 'debounceMs') {
+        if (!Number.isInteger(v) || v < 0 || v > 5000)
+          return bad('debounceMs must be 0..5000');
+        s.debounceMs = v;
+      } else if (k === 'minPrefix') {
+        if (!Number.isInteger(v) || v < 0 || v > 1000)
+          return bad('minPrefix must be 0..1000');
+        s.minPrefix = v;
+      } else if (k === 'profile') {
+        if (v !== 'psm' && v !== 'l2r-cache')
+          return bad('profile must be psm or l2r-cache');
+        s.profile = v;
+      } else if (k === 'render') {
+        if (v !== 'overlay' && v !== 'push')
+          return bad('render must be overlay or push');
+        s.render = v;
+      } else if (k === 'maxLines') {
+        // Accepted so a full settings object round-trips
+        // through parseSettings (round AN applyChange).
+        if (!Number.isInteger(v) || v < 1 || v > 20)
+          return bad('maxLines must be 1..20');
+        s.maxLines = v;
+      } else if (k === 'maxChars') {
+        if (!Number.isInteger(v) || v < 1 || v > 4096)
+          return bad('maxChars must be 1..4096');
+        s.maxChars = v;
+      } else {
+        return bad('unknown ghost setting: ' + k);
+      }
+    }
+    return { settings: s, error: null };
+    function bad(error) {
+      return { settings: Object.assign({}, DEFAULTS), error };
+    }
+  }
+
+  function suppressed(text, maxChars) {
+    return !text || text.length > maxChars ||
+      !/\S/.test(text) || /<fim_(pre|suf|mid)>/.test(text);
+  }
+
+  // Render model for the #hl highlight layer. The textarea
+  // (#code) holds only real text, transparent over #hl, so a
+  // ghost is spliced into the highlighted HTML at the cursor
+  // and never enters code.value: tokens/asm/save stay clean,
+  // same invariant as native. Returns segments the caller
+  // escapes/highlights; ghost segments get class "ghost".
+  // 'push' adds virtual blank rows to the gutter model; the
+  // textarea cannot push its own text, so push on web also
+  // needs a synced spacer in #code -- not assumed (doc §3).
+  function renderModel(src, cursor, ghost, settings) {
+    const s = settings || DEFAULTS;
+    if (!ghost) return { segments: [{ text: src, ghost: false }],
+                         ghostRows: 0, truncated: false };
+    const lines = ghost.split('\n');
+    const shown = lines.slice(0, s.maxLines);
+    // Trailing newline adds no empty rendered line (round AI).
+    if (shown.length > 1 && shown[shown.length - 1] === '')
+      shown.pop();
+    const text = shown.join('\n');
+    return {
+      segments: [
+        { text: src.slice(0, cursor), ghost: false },
+        { text, ghost: true },
+        { text: src.slice(cursor), ghost: false },
+      ],
+      ghostRows: s.render === 'push'
+        ? Math.max(0, shown.length - 1) : 0,
+      truncated: lines.length > shown.length,
+    };
+  }
+
+  // Push spacer model (round AQ prototype, flag-off in the
+  // page: GHOST_PUSH_SPACER=false). The #hl splice already
+  // pushes real suffix text down/right visually; what push
+  // was missing is everything the transparent <textarea>
+  // still owns -- gutter rows, scroll range, and click
+  // geometry. This pure model prices all three: blank gutter
+  // rows under the cursor line, a bottom/right padding spacer
+  // for #code so its scroll range matches #hl exactly, and
+  // visual<->logical row/col mapping for clicks. Inactive
+  // unless render='push' and a ghost is showing; overlay and
+  // flag-off pages never consult it.
+  function pushSpacerModel(src, cursor, ghost, settings) {
+    const s = settings || DEFAULTS;
+    const lines = src.split('\n');
+    const inactive = { active: false, ghostRows: 0,
+      cursorLine: 0, cursorCol: 0, firstGhostLen: 0,
+      lastGhostLen: 0, spacerRows: 0, spacerCols: 0,
+      gutter: lines.map((_, i) => i + 1) };
+    if (!ghost || s.render !== 'push') return inactive;
+    const m = renderModel(src, cursor, ghost, s);
+    const shown = m.segments[1].text.split('\n');
+    const before = src.slice(0, cursor);
+    const cursorLine = before.split('\n').length - 1;
+    const cursorCol = cursor - (before.lastIndexOf('\n') + 1);
+    const ghostRows = m.ghostRows;
+    // Exact horizontal spacer: widest visual line (ghost
+    // spliced in) minus widest logical line, floored at 0.
+    const visual = m.segments.map(x => x.text).join('')
+      .split('\n');
+    const widest = a => a.reduce((n, l) =>
+      Math.max(n, l.length), 0);
+    const gutter = [];
+    for (let v = 0; v < lines.length + ghostRows; v++)
+      gutter.push(v > cursorLine && v <= cursorLine + ghostRows
+        ? '' : (v <= cursorLine ? v + 1 : v - ghostRows + 1));
+    return { active: true, ghostRows, cursorLine, cursorCol,
+      firstGhostLen: shown[0].length,
+      lastGhostLen: shown[shown.length - 1].length,
+      spacerRows: ghostRows,
+      spacerCols: Math.max(0, widest(visual) - widest(lines)),
+      gutter };
+  }
+
+  // Click geometry while push is showing: a visual row/col
+  // (from mouse + line-height/char-width in the page) to the
+  // logical row/col/offset in src. Clicks inside ghost text
+  // resolve to the anchor (insideGhost) so the page can keep
+  // the ghost instead of dismissing it.
+  function pushVisualToLogical(model, src, vRow, vCol) {
+    const lines = src.split('\n');
+    const L = model.cursorLine, G = model.ghostRows;
+    const anchor = { row: L, col: model.cursorCol,
+                     insideGhost: true };
+    let r;
+    vRow = Math.max(0, Math.min(vRow,
+      lines.length + G - 1));
+    vCol = Math.max(0, vCol);
+    if (vRow < L) r = { row: vRow, col: vCol };
+    else if (vRow === L) {
+      if (vCol <= model.cursorCol)
+        r = { row: L, col: vCol };
+      else if (G === 0 && vCol >=
+               model.cursorCol + model.firstGhostLen)
+        r = { row: L, col: vCol - model.firstGhostLen };
+      else r = anchor;
+    } else if (vRow < L + G) r = anchor;
+    else if (vRow === L + G) {
+      if (vCol < model.lastGhostLen) r = anchor;
+      else r = { row: L, col: model.cursorCol +
+                 (vCol - model.lastGhostLen) };
+    } else r = { row: vRow - G, col: vCol };
+    r.col = Math.min(r.col, lines[r.row].length);
+    r.offset = r.col;
+    for (let i = 0; i < r.row; i++)
+      r.offset += lines[i].length + 1;
+    if (!r.insideGhost) r.insideGhost = false;
+    return r;
+  }
+
+  // Inverse, for caret/selection reasoning and tests: where
+  // a logical position paints while push is showing.
+  function pushLogicalToVisual(model, row, col) {
+    const L = model.cursorLine, G = model.ghostRows;
+    if (row < L || (row === L && col <= model.cursorCol))
+      return { row, col };
+    if (row === L)
+      return { row: L + G, col: model.lastGhostLen +
+               (col - model.cursorCol) };
+    return { row: row + G, col };
+  }
+
+  // One-word accept length, native ghost_word_len shape:
+  // leading spaces + one word (or one punctuation run).
+  function wordLen(text) {
+    let i = 0;
+    while (i < text.length && text[i] === ' ') i++;
+    if (i >= text.length) return text.length;
+    const word = /[A-Za-z0-9_]/.test(text[i]);
+    while (i < text.length && text[i] !== '\n' &&
+           /[A-Za-z0-9_]/.test(text[i]) === word &&
+           text[i] !== ' ') i++;
+    return i;
+  }
+
+  // Session: disabled -> idle -> debouncing -> pending -> ghost.
+  // Clock and backend injected; caller owns timers/DOM and
+  // calls due() when its timer fires. Generation tokens make
+  // stale backend replies unshowable, as native.
+  function createSession(settings, backend) {
+    const parsed = parseSettings(settings);
+    const s = parsed.settings;
+    let gen = 0, pending = -1, deadline = -1;
+    let ghost = '', anchor = -1;
+    const stats = { requests: 0, shown: 0, accepted: 0,
+                    partial: 0, dismissed: 0, stale: 0,
+                    suppressed: 0, errors: 0 };
+    function invalidate() { ghost = ''; anchor = -1;
+                            pending = -1; gen++; }
+    return {
+      settings: s, error: parsed.error, stats,
+      get ghost() { return ghost; },
+      get anchor() { return anchor; },
+      visible(cursor, hasSelection) {
+        return s.enabled && ghost.length > 0 &&
+               !hasSelection && cursor === anchor;
+      },
+      // After any edit/cursor move. Typing the ghost head
+      // consumes it; anything else invalidates + re-arms.
+      afterChange(now, cursor, hasSelection, typed) {
+        if (!s.enabled) return;
+        if (ghost && typed && typed === ghost[0] &&
+            cursor === anchor + 1 && !hasSelection) {
+          ghost = ghost.slice(1); anchor = cursor;
+          if (!ghost) invalidate();
+          return;
+        }
+        invalidate();
+        if (!hasSelection) deadline = now + s.debounceMs;
+        else deadline = -1;
+      },
+      // Timer fired: start a request if due. Returns a
+      // promise for true iff a ghost was shown, else false.
+      // Disabled / not due / short prefix: no backend call.
+      async due(now, src, cursor, hasSelection) {
+        if (!s.enabled || deadline < 0 || now < deadline ||
+            hasSelection) return false;
+        deadline = -1;
+        if (cursor < s.minPrefix) return false;
+        const token = ++gen; pending = token;
+        stats.requests++;
+        let text;
+        try {
+          text = await backend({
+            prefix: src.slice(0, cursor),
+            suffix: src.slice(cursor),
+            profile: s.profile,
+            format: s.profile === 'l2r-cache' ? 'l2r' : 'psm',
+            cacheLam: s.profile === 'l2r-cache' ? 0.08 : 0,
+            cap: 16,
+          });
+        } catch (e) { stats.errors++;
+                      if (pending === token) pending = -1;
+                      return false; }
+        if (pending !== token) { stats.stale++; return false; }
+        pending = -1;
+        if (suppressed(text, s.maxChars)) {
+          stats.suppressed++; return false;
+        }
+        ghost = text; anchor = cursor; stats.shown++;
+        return true;
+      },
+      // Tab: whole ghost, caller inserts as ONE undo step
+      // (execCommand insertText, as aiApplyEdit already does).
+      accept() {
+        if (!ghost) return null;
+        const text = ghost; invalidate(); stats.accepted++;
+        return text;
+      },
+      // Ctrl+Right: one word, rest stays anchored after it.
+      acceptWord(cursor) {
+        if (!ghost) return null;
+        const n = wordLen(ghost);
+        const text = ghost.slice(0, n);
+        ghost = ghost.slice(n); anchor = cursor + n;
+        if (!ghost) invalidate();
+        stats.partial++;
+        return text;
+      },
+      dismiss() {   // Esc: never re-arms
+        if (ghost) stats.dismissed++;
+        invalidate(); deadline = -1;
+      },
+    };
+  }
+
+  return { DEFAULTS, parseSettings, suppressed, renderModel,
+           pushSpacerModel, pushVisualToLogical,
+           pushLogicalToVisual, wordLen, createSession };
+})();
+if (typeof module !== 'undefined') module.exports = TokGhost;
+
+// Ghost settings UI seam (round AN, 2026-12-22; wired flag-off
+// in round AO, mount in AI settings, GHOST_PLACEMENT flips it
+// to the footer -- placement remains Erin's design call).
+// This is the pure half -- storage adapter, view
+// model, escaped HTML, change application -- so the wiring
+// round is one mount point + one change listener, and every
+// behaviour below is node-testable without a DOM.
+//
+// Storage rule (slice 2): its own localStorage key, never
+// inside tok-ai-settings-v1 -- the AI key must not share a
+// blob a ghost toggle rewrites. Same split as native
+// ghost.conf vs ai.conf. Strict rule throughout: corrupt /
+// unknown / bad = off + named reason, never a guess.
+'use strict';
+const TokGhostSettingsUi = (() => {
+  const G = typeof TokGhost !== 'undefined' ? TokGhost
+    : (typeof require !== 'undefined'
+       ? require('./ghost-seam.js') : null);
+  const STORAGE_KEY = 'tok-ghost-settings-v1';
+
+  // storage = anything with getItem/setItem (localStorage in
+  // the page, a Map shim in tests). Never throws.
+  function loadSettings(storage) {
+    let raw = null;
+    try { raw = storage.getItem(STORAGE_KEY); } catch (e) {}
+    if (raw == null)
+      return { settings: Object.assign({}, G.DEFAULTS),
+               error: null, present: false };
+    let obj;
+    try { obj = JSON.parse(raw); }
+    catch (e) {
+      return { settings: Object.assign({}, G.DEFAULTS),
+               error: 'ghost settings are not valid JSON',
+               present: true };
+    }
+    const parsed = G.parseSettings(obj);
+    return { settings: parsed.settings, error: parsed.error,
+             present: true };
+  }
+
+  // Writes only the known keys, only after strict parse; a bad
+  // settings object writes nothing and names why.
+  function saveSettings(storage, settings) {
+    const parsed = G.parseSettings(settings);
+    if (parsed.error) return { saved: false, error: parsed.error };
+    const s = parsed.settings;
+    const blob = { enabled: s.enabled, profile: s.profile,
+                   render: s.render, debounceMs: s.debounceMs,
+                   minPrefix: s.minPrefix };
+    try { storage.setItem(STORAGE_KEY, JSON.stringify(blob)); }
+    catch (e) { return { saved: false,
+                         error: 'ghost settings not saved: ' +
+                                (e && e.message || e) }; }
+    return { saved: true, error: null };
+  }
+
+  // One control change -> new strict settings. Values arrive
+  // as DOM strings; anything unrecognised = off + reason
+  // (the parseSettings contract), not a silent coercion.
+  function applyChange(settings, key, value) {
+    const next = Object.assign({}, settings);
+    if (key === 'enabled') {
+      if (value !== true && value !== false &&
+          value !== 'true' && value !== 'false')
+        return { settings: Object.assign({}, G.DEFAULTS),
+                 error: 'enabled must be true or false' };
+      next.enabled = value === true || value === 'true';
+    } else if (key === 'profile' || key === 'render') {
+      next[key] = value;
+    } else if (key === 'debounceMs' || key === 'minPrefix') {
+      next[key] = /^-?\d+$/.test(String(value))
+        ? Number(value) : value;  // parseSettings refuses junk
+    } else {
+      return { settings: Object.assign({}, G.DEFAULTS),
+               error: 'unknown ghost setting: ' + key };
+    }
+    return G.parseSettings(next);
+  }
+
+  // Status line: the live state is always named, never silent
+  // (native rule). backend: 'elf' | 'stub' | 'unavailable' |
+  // 'unknown' (helper not probed yet -- probing only happens
+  // once enabled, flag-off fetches nothing).
+  function statusText(settings, error, backend) {
+    if (error) return 'Ghost off: ' + error;
+    if (!settings.enabled) return 'Ghost off';
+    const profile = settings.profile === 'l2r-cache'
+      ? 'L2R+cache0.08' : 'PSM';
+    let text = 'Ghost on · ' + profile + ' · ' + settings.render;
+    if (backend === 'stub') text += ' · stub backend (no model)';
+    else if (backend === 'unavailable')
+      text += ' · helper unavailable';
+    else if (backend !== 'elf') text += ' · helper not checked';
+    return text;
+  }
+
+  function viewModel(settings, error, backend) {
+    const s = settings;
+    return {
+      status: statusText(s, error, backend),
+      error: error || null,
+      controls: [
+        { key: 'enabled', kind: 'checkbox',
+          label: 'Ghost autocomplete', value: s.enabled,
+          disabled: false,
+          hint: 'Off by default. Tab accepts, Esc dismisses, ' +
+                'Ctrl+Right accepts one word — only while a ' +
+                'ghost is showing.' },
+        { key: 'profile', kind: 'select', label: 'Model profile',
+          value: s.profile, disabled: !s.enabled,
+          options: [
+            { value: 'psm', label: 'PSM (default)' },
+            { value: 'l2r-cache',
+              label: 'L2R + cache 0.08 (opt-in)' },
+          ] },
+        { key: 'render', kind: 'select', label: 'Ghost layout',
+          value: s.render, disabled: !s.enabled,
+          options: [
+            { value: 'overlay', label: 'Overlay (default)' },
+            { value: 'push',
+              label: 'Push text down (needs web spacer)' },
+          ] },
+      ],
+    };
+  }
+
+  function esc(text) {
+    return String(text).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;',
+      '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // Escaped HTML for the mount point. No inline handlers: the
+  // wiring round adds one delegated change listener reading
+  // data-ghost-setting. Class names only -- Bright & Cool
+  // styling lands with the mount, in template CSS.
+  function renderHtml(vm) {
+    const rows = vm.controls.map(c => {
+      const dis = c.disabled ? ' disabled' : '';
+      if (c.kind === 'checkbox')
+        return '<label class="ghost-setting">' +
+          '<input type="checkbox" data-ghost-setting="enabled"' +
+          (c.value ? ' checked' : '') + dis + '> ' +
+          esc(c.label) + '</label>' +
+          '<p class="ghost-hint">' + esc(c.hint) + '</p>';
+      const opts = c.options.map(o =>
+        '<option value="' + esc(o.value) + '"' +
+        (o.value === c.value ? ' selected' : '') + '>' +
+        esc(o.label) + '</option>').join('');
+      return '<label class="ghost-setting">' + esc(c.label) +
+        ' <select data-ghost-setting="' + esc(c.key) + '"' +
+        dis + '>' + opts + '</select></label>';
+    }).join('');
+    return '<div class="ghost-settings" role="group" ' +
+      'aria-label="Ghost autocomplete settings">' + rows +
+      '<p class="ghost-status" role="status">' +
+      esc(vm.status) + '</p></div>';
+  }
+
+  return { STORAGE_KEY, loadSettings, saveSettings, applyChange,
+           statusText, viewModel, renderHtml };
+})();
+if (typeof module !== 'undefined')
+  module.exports = TokGhostSettingsUi;
+
+// Ghost helper client (round AO, 2026-12-22): the browser half
+// of ghost-helper.js, split out so build.py can inline it into
+// the page (the helper file itself is a Node server and cannot
+// be inlined). ghost-helper.js re-exports helperBackend from
+// here so there is one client implementation, not two.
+//
+// Flag-off contract: creating a backend/health probe fetches
+// NOTHING. Only an enabled ghost session (or an explicit health
+// probe after the user enables ghost) touches the network, and
+// only ever to a loopback URL -- a settings typo must not send
+// code to the internet.
+'use strict';
+const TokGhostClient = (() => {
+  const DEFAULT_PORT = 8766;
+  const DEFAULT_TIMEOUT_MS = 2000;  // native default
+
+  function loopbackUrl(opts, suffix) {
+    opts = opts || {};
+    const url = opts.url ||
+      ('http://127.0.0.1:' + DEFAULT_PORT + suffix);
+    const want = new RegExp('^http://(127\\.0\\.0\\.1|localhost)' +
+                            '(:\\d+)?' + suffix + '$');
+    if (!want.test(url))
+      throw new Error('ghost helper url must be loopback ' +
+                      suffix + ': ' + url);
+    return url;
+  }
+
+  function fetchOf(opts) {
+    return (opts && opts.fetchFn) ||
+      (typeof fetch !== 'undefined' ? fetch : null);
+  }
+
+  async function call(opts, suffix, init) {
+    const url = loopbackUrl(opts, suffix);
+    const fetchFn = fetchOf(opts);
+    if (!fetchFn) throw new Error('no fetch available');
+    const timeoutMs = (opts && opts.timeoutMs) ||
+      DEFAULT_TIMEOUT_MS;
+    const ctl = typeof AbortController !== 'undefined'
+      ? new AbortController() : null;
+    const timer = ctl
+      ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    try {
+      const r = await fetchFn(url, Object.assign({}, init, {
+        headers: Object.assign({ 'X-Tok-Ghost': '1' },
+                               (init && init.headers) || {}),
+        signal: ctl ? ctl.signal : undefined,
+      }));
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok)
+        throw new Error(data.error ||
+          ('ghost helper HTTP ' + r.status));
+      return data;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+
+  // Injected backend ghost-seam.js expects:
+  // async ({prefix,suffix,profile,format,cacheLam,cap}) -> text
+  function helperBackend(opts) {
+    loopbackUrl(opts, '/ghost');  // refuse bad URL up front
+    return async function ghostHelperBackend(req) {
+      const data = await call(opts, '/ghost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      if (typeof data.text !== 'string')
+        throw new Error('ghost helper reply has no text');
+      return data.text;
+    };
+  }
+
+  // Explicit probe, only after the user enables ghost.
+  // Resolves 'elf' | 'stub' | 'unavailable'; never throws and
+  // never guesses: anything unexpected is 'unavailable' so the
+  // status line can name it instead of silently doing nothing.
+  async function health(opts) {
+    try {
+      const data = await call(opts, '/health', { method: 'GET' });
+      return (data.backend === 'elf' || data.backend === 'stub')
+        ? data.backend : 'unavailable';
+    } catch (e) { return 'unavailable'; }
+  }
+
+  return { DEFAULT_PORT, DEFAULT_TIMEOUT_MS, helperBackend,
+           health };
+})();
+if (typeof module !== 'undefined')
+  module.exports = TokGhostClient;
+</script>
 <script>
-const EXAMPLES={"bench": "// bench.tok \u2014 hot loop: register locals + strength reduction matter here\nfn main() !io {\n  xs := alloc(i64, 1024)\n  for i in 0..len(xs) { xs[i] = i * 8 }\n  total := 0\n  for round in 0..200000 {\n    for i in 0..len(xs) {\n      total += xs[i]\n    }\n  }\n  print(total)\n  print(\"\\n\")\n}\n", "errors": "// Error values: !T is Ok(T) or Err(i64 code). ok/err construct\n// in a !T context, match handles both arms exhaustively, and\n// expr? propagates Err from the enclosing !T function.\nfn div(a:i64, b:i64) -> !i64 {\n  if b == 0 { ret err(1) }\n  ret ok(a / b)\n}\nfn calc() -> !i64 {\n  x := div(20, 2)?\n  y := div(x, 5)?\n  ret ok(y + 100)\n}\nfn load() -> !i64 !io {\n  data := tryreadfile(\"examples/hello.tok\")?\n  ret ok(len(data))\n}\nfn main() !io {\n  print(match calc() { Ok(v) => v, Err(e) => 0 - e })\n  print(\" \")\n  print(match div(1, 0) { Ok(v) => v, Err(e) => e })\n  print(\" \")\n  print(match load() { Ok(n) => n, Err(e) => 0 - e })\n  print(\" \")\n  print(match tryreadfile(\"nope-xyz.txt\") {\n    Ok(d) => len(d), Err(e) => e\n  })\n  print(\"\\n\")\n}\n", "fib": "// fib.tok \u2014 recursion, slices, a range loop\nfn fib(n:i64) -> i64 {\n  if n < 2 { ret n }\n  ret fib(n-1) + fib(n-2)\n}\nfn sum(xs:[]i64) -> i64 {\n  s := 0\n  for x in xs { s += x }\n  ret s\n}\nfn main() !io {\n  for i in 0..11 {\n    print(fib(i))\n    print(\" \")\n  }\n  print(\"\\n\")\n  print(\"sum=\")\n  print(sum([10, 20, 12]))\n  print(\"\\n\")\n}\n", "fizzbuzz": "// fizzbuzz.tok \u2014 conditionals and modulo\nfn main() !io {\n  for i in 1..16 {\n    if i % 15 == 0 { print(\"FizzBuzz\\n\") }\n    else if i % 3 == 0 { print(\"Fizz\\n\") }\n    else if i % 5 == 0 { print(\"Buzz\\n\") }\n    else { print(i); print(\"\\n\") }\n  }\n}\n", "floats": "// f64: IEEE-754 double, hardware FP on every target.\n// Literals 1.5 / 1e10, int literals adapt in f64 context,\n// conversions explicit, x/0.0 is inf (never a trap).\n// Math builtins: sqrt/fabs/floor/ceil/round/trunc/fmin/fmax are\n// hardware on every target; sin/cos/exp/log/pow/... call libm\n// and need a libc target (not bare-metal riscv64 / wasm).\nfn area(r:f64) -> f64 { ret 3.141592653589793 * r * r }\nfn main() !io {\n  print(1.5 + 2.25); print(\" \")\n  print(area(2)); print(\" \")\n  print(0.1 + 0.2); print(\" \")\n  print(10.0 / 3.0); print(\" \")\n  print(i64(9.99)); print(\" \")\n  print(f64(7) / 2); print(\" \")\n  print(1.0 / 0.0); print(\" \")\n  print(-0.0); print(\" \")\n  print(1.5e20); print(\" \")\n  xs := [1.5, 2.5, 3.0]\n  s := 0.0\n  for x in xs { s += x }\n  print(s); print(\" \")\n  print(sqrt(2.0)); print(\" \")\n  print(floor(-1.5)); print(\" \")\n  print(round(2.5)); print(\" \")\n  print(fmin(1.0, 2.0)); print(\"\\n\")\n}\n", "hello": "// hello.tok \u2014 smallest useful Tok program\nfn main() !io {\n  print(\"hello from tok\\n\")\n}\n", "primes": "// primes.tok \u2014 nested loops, break, bool\nfn is_prime(n:i64) -> bool {\n  if n < 2 { ret false }\n  d := 2\n  for d * d <= n {\n    if n % d == 0 { ret false }\n    d += 1\n  }\n  ret true\n}\nfn main() !io {\n  count := 0\n  for n in 2..50 {\n    if is_prime(n) {\n      print(n)\n      print(\" \")\n      count += 1\n    }\n  }\n  print(\"\\ncount=\")\n  print(count)\n  print(\"\\n\")\n}\n", "strings": "// strings.tok \u2014 []u8 manipulation, arena alloc, mutation\nfn count_vowels(s:[]u8) -> i64 {\n  n := 0\n  for c in s {\n    if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' {\n      n += 1\n    }\n  }\n  ret n\n}\nfn main() !io {\n  word := \"assembly\"\n  print(word)\n  print(\" len=\")\n  print(len(word))\n  print(\" vowels=\")\n  print(count_vowels(word))\n  print(\"\\nreversed=\")\n  rev := alloc(u8, len(word))\n  i := 0\n  for i < len(word) {\n    rev[i] = word[len(word) - 1 - i]\n    i += 1\n  }\n  print(rev)\n  print(\"\\n\")\n}\n", "structs": "// structs.tok - structs, enums and match\nstruct Point { x:i64, y:i64 }\nstruct Named { name:[]u8, at:Point }\nenum Shape { Circle(i64), Rect(Point), Empty }\n\nfn area(s:Shape) -> i64 {\n  ret match s {\n    Circle(r) => r * r,\n    Rect(p) => p.x * p.y,\n    Empty => 0\n  }\n}\n\nfn main() !io {\n  home := Named{name:\"home\", at:Point{x:3, y:4}}\n  print(home.name); print(\" \")\n  print(home.at.x + home.at.y); print(\" \")\n  shapes := alloc(Shape, 3)\n  shapes[0] = Shape.Circle(3)\n  shapes[1] = Shape.Rect(home.at)\n  shapes[2] = Shape.Empty\n  total := 0\n  for s in shapes { total += area(s) }\n  print(total); print(\"\\n\")\n}\n"};
+const EXAMPLES={"bench": "// bench.tok \u2014 hot loop: register locals + strength reduction matter here\nfn main() !io {\n  xs := alloc(i64, 1024)\n  for i in 0..len(xs) { xs[i] = i * 8 }\n  total := 0\n  for round in 0..200000 {\n    for i in 0..len(xs) {\n      total += xs[i]\n    }\n  }\n  print(total)\n  print(\"\\n\")\n}\n", "closures": "// Closures / fn values: a fn value is a fat pointer\n// (code, env) like a slice. Captures are copied by value\n// into an arena env struct and are read-only inside;\n// shared mutable state goes through a captured slice.\n\nstruct Button {\n  label: []u8,\n  on_click: fn(i64) !io\n}\n\n// tok-js style: a callback parameter, shorthand closure at\n// the call site (parameter/return/effect from the fn type)\nfn map(xs: []i64, cb: fn(i64) -> i64) -> []i64 {\n  out := alloc(i64, len(xs))\n  for i in 0..len(xs) { out[i] = cb(xs[i]) }\n  ret out\n}\n\nfn twice(x: i64) -> i64 { ret x * 2 }\n\nfn make_adder(k: i64) -> fn(i64) -> i64 {\n  ret fn(x: i64) -> i64 { ret x + k }\n}\n\nfn main() !io {\n  // tok-ui style: click handler capturing slice state\n  clicks := alloc(i64, 1)\n  btn := Button{label: \"go\", on_click: fn(n: i64) !io {\n    clicks[0] += n\n    print(\"clicks=\")\n    print(clicks[0])\n    print(\"\\n\")\n  }}\n  btn.on_click(1)\n  btn.on_click(2)\n\n  ys := map([1, 2, 3, 4], fn(x) { ret x * x })\n  print(ys[3])\n  print(\" \")\n  zs := map([1, 2, 3], twice)\n  print(zs[2])\n  print(\"\\n\")\n\n  handlers := [make_adder(3), make_adder(100),\n               fn(x: i64) -> i64 { ret x * 10 }]\n  total := 0\n  for h in handlers { total += h(1) }\n  print(total)\n  print(\"\\n\")\n}\n", "empty-slices": "// Context-typed empty array literal: [] takes the slice\n// type its context expects \u2014 argument, ret, assignment,\n// struct field, payload, element, match arm, == operand.\n// With no context (x := []) it is still an error; write\n// alloc(T, 0) there. Trailing commas are allowed in every\n// comma list, so multi-line lists diff cleanly.\n\nstruct Bag {\n  items: []i64,\n  label: []u8,\n}\n\nfn count(xs: []i64,) -> i64 {\n  ret len(xs)\n}\n\nfn nothing() -> []u8 {\n  ret []\n}\n\nfn main() !io {\n  print(count([]))\n  print(\" \")\n  print(len(nothing()))\n  print(\" \")\n\n  xs := [\n    1,\n    2,\n    3,\n  ]\n  xs = []\n  print(xs == [])\n  print(\" \")\n  print(\"\" == [])\n  print(\" \")\n\n  bag := Bag{\n    items: [],\n    label: [],\n  }\n  print(len(bag.items) + len(bag.label))\n  print(\" \")\n\n  // a leading empty row takes its type from a sibling row\n  rows := [[], [1, 2], []]\n  print(len(rows[0]) + len(rows[1]) + len(rows[2]))\n  print(\"\\n\")\n}\n", "errors": "// Error values: !T is Ok(T) or Err(i64 code). ok/err construct\n// in a !T context, match handles both arms exhaustively, and\n// expr? propagates Err from the enclosing !T function.\nfn div(a:i64, b:i64) -> !i64 {\n  if b == 0 { ret err(1) }\n  ret ok(a / b)\n}\nfn calc() -> !i64 {\n  x := div(20, 2)?\n  y := div(x, 5)?\n  ret ok(y + 100)\n}\nfn load() -> !i64 !io {\n  data := tryreadfile(\"examples/hello.tok\")?\n  ret ok(len(data))\n}\nfn main() !io {\n  print(match calc() { Ok(v) => v, Err(e) => 0 - e })\n  print(\" \")\n  print(match div(1, 0) { Ok(v) => v, Err(e) => e })\n  print(\" \")\n  print(match load() { Ok(n) => n, Err(e) => 0 - e })\n  print(\" \")\n  print(match tryreadfile(\"nope-xyz.txt\") {\n    Ok(d) => len(d), Err(e) => e\n  })\n  print(\"\\n\")\n}\n", "fib": "// fib.tok \u2014 recursion, slices, a range loop\nfn fib(n:i64) -> i64 {\n  if n < 2 { ret n }\n  ret fib(n-1) + fib(n-2)\n}\nfn sum(xs:[]i64) -> i64 {\n  s := 0\n  for x in xs { s += x }\n  ret s\n}\nfn main() !io {\n  for i in 0..11 {\n    print(fib(i))\n    print(\" \")\n  }\n  print(\"\\n\")\n  print(\"sum=\")\n  print(sum([10, 20, 12]))\n  print(\"\\n\")\n}\n", "fizzbuzz": "// fizzbuzz.tok \u2014 conditionals and modulo\nfn main() !io {\n  for i in 1..16 {\n    if i % 15 == 0 { print(\"FizzBuzz\\n\") }\n    else if i % 3 == 0 { print(\"Fizz\\n\") }\n    else if i % 5 == 0 { print(\"Buzz\\n\") }\n    else { print(i); print(\"\\n\") }\n  }\n}\n", "floats": "// f64: IEEE-754 double, hardware FP on every target.\n// Literals 1.5 / 1e10, int literals adapt in f64 context,\n// conversions explicit, x/0.0 is inf (never a trap).\n// Math builtins: sqrt/fabs/floor/ceil/round/trunc/fmin/fmax are\n// hardware on every target; sin/cos/exp/log/pow/... call libm\n// and need a libc target (not bare-metal riscv64 / wasm).\nfn area(r:f64) -> f64 { ret 3.141592653589793 * r * r }\nfn main() !io {\n  print(1.5 + 2.25); print(\" \")\n  print(area(2)); print(\" \")\n  print(0.1 + 0.2); print(\" \")\n  print(10.0 / 3.0); print(\" \")\n  print(i64(9.99)); print(\" \")\n  print(f64(7) / 2); print(\" \")\n  print(1.0 / 0.0); print(\" \")\n  print(-0.0); print(\" \")\n  print(1.5e20); print(\" \")\n  xs := [1.5, 2.5, 3.0]\n  s := 0.0\n  for x in xs { s += x }\n  print(s); print(\" \")\n  print(sqrt(2.0)); print(\" \")\n  print(floor(-1.5)); print(\" \")\n  print(round(2.5)); print(\" \")\n  print(fmin(1.0, 2.0)); print(\"\\n\")\n}\n", "hello": "// hello.tok \u2014 smallest useful Tok program\nfn main() !io {\n  print(\"hello from tok\\n\")\n}\n", "nested-slices": "// Nested slices: [][]u8 is a slice of slices \u2014 a string\n// table. Each element is a (ptr, len) pair, 16 bytes, copied\n// by value like any slice; the bytes behind it are shared.\n\nnames := [\"ada\", \"grace\", \"edsger\"]\n\nfn longest(xs: [][]u8) -> []u8 {\n  best := xs[0]\n  for s in xs {\n    if len(s) > len(best) { best = s }\n  }\n  ret best\n}\n\nfn main() !io {\n  print(longest(names))\n  print(\" \")\n  print(len(names))\n  print(\"\\n\")\n\n  // a matrix: rows of different lengths\n  m := [[1, 2], [3, 4, 5]]\n  total := 0\n  for row in m {\n    for v in row { total += v }\n  }\n  print(total)\n  print(\"\\n\")\n\n  // alloc([]u8, n) builds a table at runtime; fresh\n  // elements are empty slices until assigned\n  table := alloc([]u8, 2)\n  table[0] = \"hi\"\n  table[1] = sub(\"hello\", 1, 4)\n  print(table[0])\n  print(\" \")\n  print(table[1])\n  print(\"\\n\")\n}\n", "primes": "// primes.tok \u2014 nested loops, break, bool\nfn is_prime(n:i64) -> bool {\n  if n < 2 { ret false }\n  d := 2\n  for d * d <= n {\n    if n % d == 0 { ret false }\n    d += 1\n  }\n  ret true\n}\nfn main() !io {\n  count := 0\n  for n in 2..50 {\n    if is_prime(n) {\n      print(n)\n      print(\" \")\n      count += 1\n    }\n  }\n  print(\"\\ncount=\")\n  print(count)\n  print(\"\\n\")\n}\n", "strings": "// strings.tok \u2014 []u8 manipulation, arena alloc, mutation\nfn count_vowels(s:[]u8) -> i64 {\n  n := 0\n  for c in s {\n    if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' {\n      n += 1\n    }\n  }\n  ret n\n}\nfn main() !io {\n  word := \"assembly\"\n  print(word)\n  print(\" len=\")\n  print(len(word))\n  print(\" vowels=\")\n  print(count_vowels(word))\n  print(\"\\nreversed=\")\n  rev := alloc(u8, len(word))\n  i := 0\n  for i < len(word) {\n    rev[i] = word[len(word) - 1 - i]\n    i += 1\n  }\n  print(rev)\n  print(\"\\n\")\n}\n", "structs": "// structs.tok - structs, enums and match\nstruct Point { x:i64, y:i64 }\nstruct Named { name:[]u8, at:Point }\nenum Shape { Circle(i64), Rect(Point), Empty }\n\nfn area(s:Shape) -> i64 {\n  ret match s {\n    Circle(r) => r * r,\n    Rect(p) => p.x * p.y,\n    Empty => 0\n  }\n}\n\nfn main() !io {\n  home := Named{name:\"home\", at:Point{x:3, y:4}}\n  print(home.name); print(\" \")\n  print(home.at.x + home.at.y); print(\" \")\n  shapes := alloc(Shape, 3)\n  shapes[0] = Shape.Circle(3)\n  shapes[1] = Shape.Rect(home.at)\n  shapes[2] = Shape.Empty\n  total := 0\n  for s in shapes { total += area(s) }\n  print(total); print(\"\\n\")\n}\n"};
 const $=id=>document.getElementById(id);
 const code=$('code'),hl=$('hl'),gutter=$('gutter'),out=$('out'),asm=$('asm');
 let errLine=0,currentName='fib.tok',lastError='';
+let ghostSession=null,ghostSettings=null; // round AO, flag off
 const sel=$('examples');
 for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
 sel.value='fib';
@@ -1577,10 +2152,20 @@ function highlight(src){
 }
 function refresh(){
   const src=code.value;
-  hl.innerHTML=highlight(src)+'\n';
+  hl.innerHTML=ghostHlHtml(src)+'\n';
   const lines=src.split('\n').length;
-  gutter.innerHTML=Array.from({length:lines},(_,i)=>
-    '<div'+(i+1===errLine?' class="err"':'')+'>'+(i+1)+'</div>').join('');
+  // Round AQ push spacer (flag-off): blank gutter rows +
+  // #code padding spacer so textarea scroll range matches
+  // the pushed #hl. Null unless spacer flag on + push ghost.
+  const push=ghostPushModel(src);
+  gutter.innerHTML=(push?push.gutter
+    :Array.from({length:lines},(_,i)=>i+1)).map(n=>
+    '<div'+(n===errLine?' class="err"':'')+'>'+
+    (n===''?'&nbsp;':n)+'</div>').join('');
+  code.style.paddingBottom=push&&push.spacerRows
+    ?'calc(10px + '+push.spacerRows+' * 1.55em)':'';
+  code.style.paddingRight=push&&push.spacerCols
+    ?'calc(10px + '+push.spacerCols+'ch)':'';
   $('tokens').textContent=TokEngine.countTokens(src)+' tokens · '+lines+' lines';
   $('fns').innerHTML=TokEngine.functions(src).map(f=>
     '<span class="badge">'+esc(f.name)+(f.io?' <b>!io</b>':'')+'</span>').join(' ');
@@ -1589,9 +2174,19 @@ function refresh(){
   syncScroll();
 }
 function syncScroll(){hl.scrollTop=code.scrollTop;hl.scrollLeft=code.scrollLeft;gutter.scrollTop=code.scrollTop;}
-code.addEventListener('input',()=>{errLine=0;refresh();});
+code.addEventListener('input',e=>{errLine=0;ghostAfterChange(e&&e.inputType==='insertText'?e.data:null);refresh();});
+code.addEventListener('keyup',e=>{
+  // Accept/dismiss keys must not re-arm or invalidate a
+  // word-accept remainder via the keyup that follows them.
+  if(['Tab','Escape','Control','Meta','Alt','Shift'].includes(e.key))return;
+  if(e.key==='ArrowRight'&&(e.ctrlKey||e.metaKey))return;
+  ghostAfterChange(null);});
+code.addEventListener('click',()=>ghostAfterChange(null));
+code.addEventListener('compositionstart',()=>ghostComposing(true));
+code.addEventListener('compositionend',()=>ghostComposing(false));
 code.addEventListener('scroll',syncScroll);
 code.addEventListener('keydown',e=>{
+  if(ghostKeydown(e))return; // only acts while a ghost shows
   if(e.key==='Tab'){e.preventDefault();
     const s=code.selectionStart;code.setRangeText('  ',s,code.selectionEnd,'end');
     code.dispatchEvent(new Event('input'));}
@@ -1850,6 +2445,189 @@ $('fixBtn').addEventListener('click',async()=>{
   if(codeText)aiShowProposal('fix',codeText);
   else aiMsg('err','The reply had no complete Tok program to accept. Your code is unchanged.');
 });
+
+// ---- Ghost autocomplete (round AO, wired flag-off) ----
+// Default OFF (TokGhost.DEFAULTS): no session, no timer, no
+// fetch until the user enables it in settings. Backend is the
+// round-AM local helper prototype (loopback only); WASM is
+// priced in GHOST_WASM_PRICING.md, not wired. Placement is
+// reversible: flip GHOST_PLACEMENT to 'footer' and the same
+// mount node moves -- Erin's design call, one word either way.
+const GHOST_PLACEMENT='ai-settings'; // or 'footer'
+// Round AQ: web push spacer prototype, OFF. Flip to true
+// (and pick render=push in ghost settings) to try gutter
+// blanks + textarea scroll spacer + click remap; overlay
+// remains the shipped shape until Erin judges push on web.
+const GHOST_PUSH_SPACER=false;
+let ghostTimer=null,ghostBackendState='unknown',ghostError=null;
+let ghostSuppressInput=false,ghostInComposition=false;
+let ghostApplyGen=0;
+function ghostVisible(){
+  return !!(ghostSession&&ghostSession.visible(
+    code.selectionStart,code.selectionStart!==code.selectionEnd));
+}
+function ghostPushModel(src){
+  if(!GHOST_PUSH_SPACER||!ghostVisible()||
+     ghostSettings.render!=='push')return null;
+  const m=TokGhost.pushSpacerModel(src,code.selectionStart,
+    ghostSession.ghost,ghostSettings);
+  return m.active?m:null;
+}
+function ghostHlHtml(src){
+  if(!ghostVisible())return highlight(src);
+  const m=TokGhost.renderModel(src,code.selectionStart,
+    ghostSession.ghost,ghostSettings);
+  // Splice into #hl only. With the AQ spacer flag off,
+  // render=push is labelled in the status and the textarea
+  // geometry stays overlay-shaped (GHOST_SEAM.md).
+  return m.segments.map(seg=>seg.ghost
+    ? '<span class="ghost">'+esc(seg.text)+'</span>'
+    : highlight(seg.text)).join('');
+}
+function ghostRenderSettings(){
+  const mount=$('ghostMount');if(!mount)return;
+  if(GHOST_PLACEMENT==='footer')
+    document.querySelector('footer').insertBefore(
+      mount,document.querySelector('footer .spacer'));
+  const vm=TokGhostSettingsUi.viewModel(
+    ghostSettings,ghostError,ghostBackendState);
+  mount.innerHTML=TokGhostSettingsUi.renderHtml(vm);
+  if(ghostSettings.enabled&&ghostSettings.render==='push'&&!ghostError){
+    const st=mount.querySelector('.ghost-status');
+    if(st)st.textContent+=GHOST_PUSH_SPACER
+      ?' · push spacer prototype'
+      :' · push needs web spacer, showing overlay';
+  }
+}
+function ghostStopTimer(){
+  if(ghostTimer){clearTimeout(ghostTimer);ghostTimer=null;}
+}
+function ghostArm(){
+  ghostStopTimer();
+  if(!ghostSession||!ghostSettings.enabled||ghostInComposition)
+    return;
+  ghostTimer=setTimeout(async()=>{
+    ghostTimer=null;
+    const shown=await ghostSession.due(Date.now(),code.value,
+      code.selectionStart,
+      code.selectionStart!==code.selectionEnd);
+    if(!shown&&ghostSession.stats.errors>0&&
+       ghostBackendState!=='unavailable'){
+      ghostBackendState='unavailable';ghostRenderSettings();
+    }
+    refresh();
+  },ghostSettings.debounceMs);
+}
+function ghostAfterChange(typed){
+  if(ghostSuppressInput){ghostSuppressInput=false;return;}
+  if(!ghostSession||!ghostSettings.enabled)return;
+  ghostSession.afterChange(Date.now(),code.selectionStart,
+    code.selectionStart!==code.selectionEnd,typed);
+  ghostArm();
+}
+function ghostComposing(on){
+  ghostInComposition=on;
+  if(on){ghostStopTimer();
+    if(ghostSession)ghostSession.dismiss();refresh();}
+  else ghostAfterChange(null);
+}
+function ghostInsert(text){
+  // One browser undo step, same path as AI edits. Suppress the
+  // synthetic input event so accept does not invalidate a
+  // word-accept remainder or immediately chain a new ghost.
+  ghostSuppressInput=true;
+  aiApplyEdit(code.selectionStart,code.selectionEnd,text);
+  ghostSuppressInput=false;
+  refresh();
+}
+function ghostKeydown(e){
+  if(!ghostVisible())return false;
+  if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey){
+    e.preventDefault();
+    const text=ghostSession.accept();
+    if(text)ghostInsert(text);
+    return true;
+  }
+  if(e.key==='Escape'){
+    e.preventDefault();ghostSession.dismiss();refresh();
+    return true;
+  }
+  if(e.key==='ArrowRight'&&(e.ctrlKey||e.metaKey)){
+    e.preventDefault();
+    const text=ghostSession.acceptWord(code.selectionStart);
+    if(text)ghostInsert(text);
+    return true;
+  }
+  return false;
+}
+// AQ click remap: while a push ghost shows, visual rows
+// below the anchor are offset by ghostRows vs the textarea's
+// own geometry, so a native click would land lines off.
+// Intercept only then; inside-ghost clicks keep the ghost,
+// other clicks place the cursor logically and dismiss via
+// the usual afterChange path. Drag-select starting inside a
+// push ghost is a known prototype partial (shift-click
+// extends); keyboard row jumps dismiss on keyup as before.
+code.addEventListener('mousedown',e=>{
+  const push=ghostPushModel(code.value);
+  if(!push)return;
+  const cs=getComputedStyle(code);
+  const lh=parseFloat(cs.lineHeight);
+  const ctx=document.createElement('canvas').getContext('2d');
+  ctx.font=cs.font;
+  const cw=ctx.measureText('M').width;
+  if(!(lh>0)||!(cw>0))return; // unmeasurable: native click
+  const r=code.getBoundingClientRect();
+  const vRow=Math.floor((e.clientY-r.top+code.scrollTop-10)/lh);
+  const vCol=Math.floor((e.clientX-r.left+code.scrollLeft-10)/cw);
+  const t=TokGhost.pushVisualToLogical(push,code.value,vRow,vCol);
+  e.preventDefault();code.focus();
+  if(t.insideGhost&&!e.shiftKey){
+    code.setSelectionRange(code.selectionStart,
+                           code.selectionStart);
+    return;
+  }
+  if(e.shiftKey)
+    code.setSelectionRange(Math.min(code.selectionStart,t.offset),
+                           Math.max(code.selectionStart,t.offset));
+  else code.setSelectionRange(t.offset,t.offset);
+  ghostAfterChange(null);refresh();
+});
+async function ghostApplySettings(settings,error){
+  const gen=++ghostApplyGen;
+  ghostSettings=settings;ghostError=error;
+  ghostStopTimer();ghostSession=null;
+  ghostBackendState='unknown';
+  ghostRenderSettings();refresh();
+  if(!settings.enabled)return; // flag off: nothing fetched
+  ghostSession=TokGhost.createSession(settings,
+    TokGhostClient.helperBackend());
+  const state=await TokGhostClient.health();
+  if(gen!==ghostApplyGen)return; // toggled again meanwhile
+  ghostBackendState=state;
+  ghostRenderSettings();
+  ghostAfterChange(null);
+}
+function ghostInit(){
+  const loaded=TokGhostSettingsUi.loadSettings(localStorage);
+  ghostSettings=loaded.settings;ghostError=loaded.error;
+  const mount=$('ghostMount');
+  if(mount)mount.addEventListener('change',e=>{
+    const key=e.target.getAttribute('data-ghost-setting');
+    if(!key)return;
+    const value=key==='enabled'?e.target.checked:e.target.value;
+    const r=TokGhostSettingsUi.applyChange(
+      ghostSettings,key,value);
+    if(!r.error){
+      const saved=TokGhostSettingsUi.saveSettings(
+        localStorage,r.settings);
+      if(!saved.saved)r.error=saved.error;
+    }
+    ghostApplySettings(r.settings,r.error);
+  });
+  ghostApplySettings(loaded.settings,loaded.error);
+}
 aiFillForm();
+ghostInit();
 load('fib');
 </script></body></html>

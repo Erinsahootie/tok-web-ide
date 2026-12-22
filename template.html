@@ -79,6 +79,13 @@ white-space:pre;overflow:auto;tab-size:2}
 #hl{pointer-events:none;color:#EDEEF6}
 #code{background:transparent;color:transparent;caret-color:var(--turq);border:0;outline:0;resize:none;width:100%;height:100%}
 #code::selection{background:rgba(64,224,208,.30)}
+.ghost{color:var(--muted);opacity:.75}
+.ghost-settings{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--sec)}
+.ghost-settings select{background:#10101A;color:var(--ink);border:1px solid #3D3D55;border-radius:8px;padding:4px 6px;font:inherit}
+.ghost-hint{margin:0;font-size:12px;color:var(--muted)}
+.ghost-status{margin:0;color:#63D8CC}
+footer .ghost-settings{border-top:0;padding-top:0;flex-direction:row;align-items:center;flex-wrap:wrap}
+footer .ghost-hint{display:none}
 .kw{color:#8FA8FF;font-weight:600}.ty{color:var(--turq)}.str{color:#7FE8C8}
 .num{color:#D9A6FF}.com{color:#8E93A8;font-style:italic}.io{color:var(--turq);font-weight:700}
 #asm,#out{flex:1;min-height:0;margin:0;padding:10px;overflow:auto;scroll-behavior:smooth;
@@ -213,6 +220,7 @@ Host builtins (readfile/writefile/argv) fail in a defined way in the browser, li
       the stored key, so use a key you can revoke.</div>
       <div><button id="aiSaveSettings">Save settings</button></div>
       <div id="aiStatus"></div>
+      <div id="ghostMount"></div>
     </div>
     <div id="aiActions">
       <button id="aiGenerate">Generate</button>
@@ -242,11 +250,13 @@ Host builtins (readfile/writefile/argv) fail in a defined way in the browser, li
 </div>
 <script>/*__ENGINE__*/</script>
 <script>/*__AI__*/</script>
+<script>/*__GHOST__*/</script>
 <script>
 const EXAMPLES=/*__EXAMPLES__*/;
 const $=id=>document.getElementById(id);
 const code=$('code'),hl=$('hl'),gutter=$('gutter'),out=$('out'),asm=$('asm');
 let errLine=0,currentName='fib.tok',lastError='';
+let ghostSession=null,ghostSettings=null; // round AO, flag off
 const sel=$('examples');
 for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
 sel.value='fib';
@@ -264,10 +274,20 @@ function highlight(src){
 }
 function refresh(){
   const src=code.value;
-  hl.innerHTML=highlight(src)+'\n';
+  hl.innerHTML=ghostHlHtml(src)+'\n';
   const lines=src.split('\n').length;
-  gutter.innerHTML=Array.from({length:lines},(_,i)=>
-    '<div'+(i+1===errLine?' class="err"':'')+'>'+(i+1)+'</div>').join('');
+  // Round AQ push spacer (flag-off): blank gutter rows +
+  // #code padding spacer so textarea scroll range matches
+  // the pushed #hl. Null unless spacer flag on + push ghost.
+  const push=ghostPushModel(src);
+  gutter.innerHTML=(push?push.gutter
+    :Array.from({length:lines},(_,i)=>i+1)).map(n=>
+    '<div'+(n===errLine?' class="err"':'')+'>'+
+    (n===''?'&nbsp;':n)+'</div>').join('');
+  code.style.paddingBottom=push&&push.spacerRows
+    ?'calc(10px + '+push.spacerRows+' * 1.55em)':'';
+  code.style.paddingRight=push&&push.spacerCols
+    ?'calc(10px + '+push.spacerCols+'ch)':'';
   $('tokens').textContent=TokEngine.countTokens(src)+' tokens · '+lines+' lines';
   $('fns').innerHTML=TokEngine.functions(src).map(f=>
     '<span class="badge">'+esc(f.name)+(f.io?' <b>!io</b>':'')+'</span>').join(' ');
@@ -276,9 +296,19 @@ function refresh(){
   syncScroll();
 }
 function syncScroll(){hl.scrollTop=code.scrollTop;hl.scrollLeft=code.scrollLeft;gutter.scrollTop=code.scrollTop;}
-code.addEventListener('input',()=>{errLine=0;refresh();});
+code.addEventListener('input',e=>{errLine=0;ghostAfterChange(e&&e.inputType==='insertText'?e.data:null);refresh();});
+code.addEventListener('keyup',e=>{
+  // Accept/dismiss keys must not re-arm or invalidate a
+  // word-accept remainder via the keyup that follows them.
+  if(['Tab','Escape','Control','Meta','Alt','Shift'].includes(e.key))return;
+  if(e.key==='ArrowRight'&&(e.ctrlKey||e.metaKey))return;
+  ghostAfterChange(null);});
+code.addEventListener('click',()=>ghostAfterChange(null));
+code.addEventListener('compositionstart',()=>ghostComposing(true));
+code.addEventListener('compositionend',()=>ghostComposing(false));
 code.addEventListener('scroll',syncScroll);
 code.addEventListener('keydown',e=>{
+  if(ghostKeydown(e))return; // only acts while a ghost shows
   if(e.key==='Tab'){e.preventDefault();
     const s=code.selectionStart;code.setRangeText('  ',s,code.selectionEnd,'end');
     code.dispatchEvent(new Event('input'));}
@@ -537,6 +567,189 @@ $('fixBtn').addEventListener('click',async()=>{
   if(codeText)aiShowProposal('fix',codeText);
   else aiMsg('err','The reply had no complete Tok program to accept. Your code is unchanged.');
 });
+
+// ---- Ghost autocomplete (round AO, wired flag-off) ----
+// Default OFF (TokGhost.DEFAULTS): no session, no timer, no
+// fetch until the user enables it in settings. Backend is the
+// round-AM local helper prototype (loopback only); WASM is
+// priced in GHOST_WASM_PRICING.md, not wired. Placement is
+// reversible: flip GHOST_PLACEMENT to 'footer' and the same
+// mount node moves -- Erin's design call, one word either way.
+const GHOST_PLACEMENT='ai-settings'; // or 'footer'
+// Round AQ: web push spacer prototype, OFF. Flip to true
+// (and pick render=push in ghost settings) to try gutter
+// blanks + textarea scroll spacer + click remap; overlay
+// remains the shipped shape until Erin judges push on web.
+const GHOST_PUSH_SPACER=false;
+let ghostTimer=null,ghostBackendState='unknown',ghostError=null;
+let ghostSuppressInput=false,ghostInComposition=false;
+let ghostApplyGen=0;
+function ghostVisible(){
+  return !!(ghostSession&&ghostSession.visible(
+    code.selectionStart,code.selectionStart!==code.selectionEnd));
+}
+function ghostPushModel(src){
+  if(!GHOST_PUSH_SPACER||!ghostVisible()||
+     ghostSettings.render!=='push')return null;
+  const m=TokGhost.pushSpacerModel(src,code.selectionStart,
+    ghostSession.ghost,ghostSettings);
+  return m.active?m:null;
+}
+function ghostHlHtml(src){
+  if(!ghostVisible())return highlight(src);
+  const m=TokGhost.renderModel(src,code.selectionStart,
+    ghostSession.ghost,ghostSettings);
+  // Splice into #hl only. With the AQ spacer flag off,
+  // render=push is labelled in the status and the textarea
+  // geometry stays overlay-shaped (GHOST_SEAM.md).
+  return m.segments.map(seg=>seg.ghost
+    ? '<span class="ghost">'+esc(seg.text)+'</span>'
+    : highlight(seg.text)).join('');
+}
+function ghostRenderSettings(){
+  const mount=$('ghostMount');if(!mount)return;
+  if(GHOST_PLACEMENT==='footer')
+    document.querySelector('footer').insertBefore(
+      mount,document.querySelector('footer .spacer'));
+  const vm=TokGhostSettingsUi.viewModel(
+    ghostSettings,ghostError,ghostBackendState);
+  mount.innerHTML=TokGhostSettingsUi.renderHtml(vm);
+  if(ghostSettings.enabled&&ghostSettings.render==='push'&&!ghostError){
+    const st=mount.querySelector('.ghost-status');
+    if(st)st.textContent+=GHOST_PUSH_SPACER
+      ?' · push spacer prototype'
+      :' · push needs web spacer, showing overlay';
+  }
+}
+function ghostStopTimer(){
+  if(ghostTimer){clearTimeout(ghostTimer);ghostTimer=null;}
+}
+function ghostArm(){
+  ghostStopTimer();
+  if(!ghostSession||!ghostSettings.enabled||ghostInComposition)
+    return;
+  ghostTimer=setTimeout(async()=>{
+    ghostTimer=null;
+    const shown=await ghostSession.due(Date.now(),code.value,
+      code.selectionStart,
+      code.selectionStart!==code.selectionEnd);
+    if(!shown&&ghostSession.stats.errors>0&&
+       ghostBackendState!=='unavailable'){
+      ghostBackendState='unavailable';ghostRenderSettings();
+    }
+    refresh();
+  },ghostSettings.debounceMs);
+}
+function ghostAfterChange(typed){
+  if(ghostSuppressInput){ghostSuppressInput=false;return;}
+  if(!ghostSession||!ghostSettings.enabled)return;
+  ghostSession.afterChange(Date.now(),code.selectionStart,
+    code.selectionStart!==code.selectionEnd,typed);
+  ghostArm();
+}
+function ghostComposing(on){
+  ghostInComposition=on;
+  if(on){ghostStopTimer();
+    if(ghostSession)ghostSession.dismiss();refresh();}
+  else ghostAfterChange(null);
+}
+function ghostInsert(text){
+  // One browser undo step, same path as AI edits. Suppress the
+  // synthetic input event so accept does not invalidate a
+  // word-accept remainder or immediately chain a new ghost.
+  ghostSuppressInput=true;
+  aiApplyEdit(code.selectionStart,code.selectionEnd,text);
+  ghostSuppressInput=false;
+  refresh();
+}
+function ghostKeydown(e){
+  if(!ghostVisible())return false;
+  if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey){
+    e.preventDefault();
+    const text=ghostSession.accept();
+    if(text)ghostInsert(text);
+    return true;
+  }
+  if(e.key==='Escape'){
+    e.preventDefault();ghostSession.dismiss();refresh();
+    return true;
+  }
+  if(e.key==='ArrowRight'&&(e.ctrlKey||e.metaKey)){
+    e.preventDefault();
+    const text=ghostSession.acceptWord(code.selectionStart);
+    if(text)ghostInsert(text);
+    return true;
+  }
+  return false;
+}
+// AQ click remap: while a push ghost shows, visual rows
+// below the anchor are offset by ghostRows vs the textarea's
+// own geometry, so a native click would land lines off.
+// Intercept only then; inside-ghost clicks keep the ghost,
+// other clicks place the cursor logically and dismiss via
+// the usual afterChange path. Drag-select starting inside a
+// push ghost is a known prototype partial (shift-click
+// extends); keyboard row jumps dismiss on keyup as before.
+code.addEventListener('mousedown',e=>{
+  const push=ghostPushModel(code.value);
+  if(!push)return;
+  const cs=getComputedStyle(code);
+  const lh=parseFloat(cs.lineHeight);
+  const ctx=document.createElement('canvas').getContext('2d');
+  ctx.font=cs.font;
+  const cw=ctx.measureText('M').width;
+  if(!(lh>0)||!(cw>0))return; // unmeasurable: native click
+  const r=code.getBoundingClientRect();
+  const vRow=Math.floor((e.clientY-r.top+code.scrollTop-10)/lh);
+  const vCol=Math.floor((e.clientX-r.left+code.scrollLeft-10)/cw);
+  const t=TokGhost.pushVisualToLogical(push,code.value,vRow,vCol);
+  e.preventDefault();code.focus();
+  if(t.insideGhost&&!e.shiftKey){
+    code.setSelectionRange(code.selectionStart,
+                           code.selectionStart);
+    return;
+  }
+  if(e.shiftKey)
+    code.setSelectionRange(Math.min(code.selectionStart,t.offset),
+                           Math.max(code.selectionStart,t.offset));
+  else code.setSelectionRange(t.offset,t.offset);
+  ghostAfterChange(null);refresh();
+});
+async function ghostApplySettings(settings,error){
+  const gen=++ghostApplyGen;
+  ghostSettings=settings;ghostError=error;
+  ghostStopTimer();ghostSession=null;
+  ghostBackendState='unknown';
+  ghostRenderSettings();refresh();
+  if(!settings.enabled)return; // flag off: nothing fetched
+  ghostSession=TokGhost.createSession(settings,
+    TokGhostClient.helperBackend());
+  const state=await TokGhostClient.health();
+  if(gen!==ghostApplyGen)return; // toggled again meanwhile
+  ghostBackendState=state;
+  ghostRenderSettings();
+  ghostAfterChange(null);
+}
+function ghostInit(){
+  const loaded=TokGhostSettingsUi.loadSettings(localStorage);
+  ghostSettings=loaded.settings;ghostError=loaded.error;
+  const mount=$('ghostMount');
+  if(mount)mount.addEventListener('change',e=>{
+    const key=e.target.getAttribute('data-ghost-setting');
+    if(!key)return;
+    const value=key==='enabled'?e.target.checked:e.target.value;
+    const r=TokGhostSettingsUi.applyChange(
+      ghostSettings,key,value);
+    if(!r.error){
+      const saved=TokGhostSettingsUi.saveSettings(
+        localStorage,r.settings);
+      if(!saved.saved)r.error=saved.error;
+    }
+    ghostApplySettings(r.settings,r.error);
+  });
+  ghostApplySettings(loaded.settings,loaded.error);
+}
 aiFillForm();
+ghostInit();
 load('fib');
 </script></body></html>
