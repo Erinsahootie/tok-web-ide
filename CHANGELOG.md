@@ -5,6 +5,10 @@ bugfixes, minor = bigger features, major = breaking), family
 version recorded in `VERSION`. Full family changelog:
 tok-lang `CHANGELOG.md`.
 
+## 0.4.2 — 2026-12-23
+
+- Licence changed to GPL-3.0-or-later (Erin: keeping stuff open over maximum adoption). See LICENSE.
+
 ## 0.4.0 — 2026-12-22
 
 - Family minor bump to 0.4.0 (header version follows
