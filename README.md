@@ -140,7 +140,7 @@ MIT licence — see [LICENSE](LICENSE).
 
 ## Version
 
-Current version: **0.4.2** — family-wide semantic versioning by
+Current version: **0.5.0** — family-wide semantic versioning by
 stage/round (patch = small bugfixes, minor = bigger features,
 major =
 breaking), recorded in `VERSION`; see `CHANGELOG.md` and the
