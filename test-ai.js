@@ -31,7 +31,7 @@ eq(TokAI.normalizeSettings(G).endpoint,
 ok(TokAI.validateSettings({ provider: 'openai', endpoint: 'ftp://x', apiKey: 'k' })
    .some(e => /http/.test(e)), 'bad endpoint flagged');
 
-// presets: Erin's five, her order and labels, standard API IDs
+// presets: the five specified presets, order and labels, standard API IDs
 eq(TokAI.PRESETS.map(p => p.label).join('|'),
    'Claude Opus 5.5|GPT-6.2 Sol|Claude Fable 5.2|Gemini 4 Neon|' +
    'DeepSeek V4.1 Flash', 'preset labels in order');

@@ -83,6 +83,7 @@ function originAllowed(origin, extraOrigin) {
     .test(origin);
 }
 
+// Create the loopback HTTP helper server that runs ghost requests.
 function createHelperServer(opts) {
   opts = opts || {};
   const http = require('http');
@@ -94,6 +95,7 @@ function createHelperServer(opts) {
   const backend = opts.stub ? 'stub'
     : (opts.elf && opts.pack) ? 'elf' : 'unavailable';
 
+  // Run the ghost model executable for one validated request.
   function runElf(req) {
     return new Promise((resolve, reject) => {
       const dir = fs.mkdtempSync(

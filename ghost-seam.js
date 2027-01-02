@@ -8,12 +8,12 @@
 //
 // Backend is injected: async ({prefix,suffix,profile}) -> string.
 // The browser has no elf subprocess; candidate backends (local
-// helper, WASM model) are Erin's call -- see GHOST_SEAM.md.
+// helper, WASM model) are a design decision -- see GHOST_SEAM.md.
 // No network, no storage, no DOM in this file.
 'use strict';
 const TokGhost = (() => {
   const DEFAULTS = Object.freeze({
-    enabled: false,          // off until Erin flips it
+    enabled: false,          // off until explicitly enabled
     debounceMs: 250,
     minPrefix: 3,
     profile: 'psm',          // 'psm' | 'l2r-cache' (AJ: opt-in)
@@ -66,11 +66,13 @@ const TokGhost = (() => {
       }
     }
     return { settings: s, error: null };
+    // Settings-parse failure result carrying the error message.
     function bad(error) {
       return { settings: Object.assign({}, DEFAULTS), error };
     }
   }
 
+  // Whether ghost text should be suppressed (empty, too long, or echoing code).
   function suppressed(text, maxChars) {
     return !text || text.length > maxChars ||
       !/\S/.test(text) || /<fim_(pre|suf|mid)>/.test(text);
@@ -223,6 +225,7 @@ const TokGhost = (() => {
     const stats = { requests: 0, shown: 0, accepted: 0,
                     partial: 0, dismissed: 0, stale: 0,
                     suppressed: 0, errors: 0 };
+    // Clear the current ghost text and its anchor position.
     function invalidate() { ghost = ''; anchor = -1;
                             pending = -1; gen++; }
     return {

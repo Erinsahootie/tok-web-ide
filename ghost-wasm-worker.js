@@ -7,7 +7,7 @@
 // a Web Worker owns one WASM instance, the int8 pack is fetched
 // lazily on first use and loaded once, inference never runs on
 // the typing thread. Backend choice (helper vs WASM vs neither)
-// is still Erin's; nothing here flips a default.
+// is still a design decision; nothing here flips a default.
 //
 // Honest partials, named not hidden:
 // - PSM only. The AR wrappers pin CACHE_LAM=0, so profile
@@ -26,6 +26,7 @@ const TokGhostWasm = (() => {
   const MAX_CAP = 16;            // seam/helper cap
   const PACK_PATH = 'pack.int8'; // virtual path inside worker
 
+  // Resolve a worker asset name against the configured base URL.
   function assetUrl(u, name) {
     if (typeof u !== 'string' || !u)
       throw new Error('ghost wasm ' + name + ' url required');
@@ -88,11 +89,13 @@ const TokGhostWasm = (() => {
       postMessage(Object.assign({ id }, obj));
     const fail = (id, e) => reply(id,
       { type: 'error', error: String(e && e.message || e) });
+    // Check a worker message carries the required fields, or throw.
     function fields(msg, want) {
       for (const k of Object.keys(msg))
         if (!want.includes(k))
           throw new Error('unknown worker field: ' + k);
     }
+    // Initialise the WASM ghost backend inside the worker.
     async function init(msg) {
       fields(msg, ['id', 'type', 'wasmUrl', 'packUrl']);
       if (state !== 'unstarted')
@@ -152,6 +155,7 @@ const TokGhostWasm = (() => {
                memoryBytes: memory.buffer.byteLength,
                packBytes: pack.length };
     }
+    // Answer one ghost-completion request inside the worker.
     function ghost(msg) {
       fields(msg, ['id', 'type', 'prefix', 'suffix', 'cap']);
       if (state !== 'ready')
@@ -229,6 +233,7 @@ const TokGhostWasm = (() => {
     let state = 'unstarted', starting = null;
     const pending = new Map();
 
+    // Spawn the ghost worker and wire its message/error handlers.
     function spawn() {
       if (opts.createWorker) return opts.createWorker();
       if (typeof Worker === 'undefined' ||
@@ -240,6 +245,7 @@ const TokGhostWasm = (() => {
         { type: 'text/javascript' }));
       return new Worker(blobUrl);
     }
+    // Send a message to the ghost worker and await its reply, with timeout.
     function send(msg, ms, what) {
       return new Promise((resolve, reject) => {
         const id = nextId++;
@@ -252,12 +258,14 @@ const TokGhostWasm = (() => {
         worker.postMessage(Object.assign({ id }, msg));
       });
     }
+    // Reject every pending ghost-worker request with the given reason.
     function rejectAll(why) {
       for (const p of pending.values()) {
         clearTimeout(p.timer); p.reject(new Error(why));
       }
       pending.clear();
     }
+    // Start the WASM ghost backend, spawning the worker if needed.
     async function start() {
       if (state === 'ready') return;
       if (state === 'terminated')
@@ -298,6 +306,7 @@ const TokGhostWasm = (() => {
         throw e;
       }
     }
+    // Backend adapter: request a ghost completion from the WASM worker.
     async function backend(req) {
       const clean = validateRequest(req); // refuse pre-spawn
       await start();

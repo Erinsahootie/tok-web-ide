@@ -1,6 +1,6 @@
 // Ghost settings UI seam (round AN, 2026-12-22; wired flag-off
 // in round AO, mount in AI settings, GHOST_PLACEMENT flips it
-// to the footer -- placement remains Erin's design call).
+// to the footer -- placement remains a design decision).
 // This is the pure half -- storage adapter, view
 // model, escaped HTML, change application -- so the wiring
 // round is one mount point + one change listener, and every
@@ -94,6 +94,7 @@ const TokGhostSettingsUi = (() => {
     return text;
   }
 
+  // View model for the ghost settings controls and status line.
   function viewModel(settings, error, backend) {
     const s = settings;
     return {
@@ -124,6 +125,7 @@ const TokGhostSettingsUi = (() => {
     };
   }
 
+  // Escape text for safe insertion into the settings HTML.
   function esc(text) {
     return String(text).replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;',

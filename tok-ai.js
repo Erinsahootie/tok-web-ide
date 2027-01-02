@@ -131,7 +131,7 @@ const PROVIDERS = {
     model: 'qwen2.5-coder', endpoint: 'http://localhost:11434' },
 };
 
-// Model presets, in the order Erin asked for them. A preset only
+// Model presets, in the specified order. A preset only
 // fills provider + model + endpoint; the model field stays editable
 // and the provider may still reject a model your key cannot use
 // (edit the field to whatever your account offers). IDs checked
@@ -160,6 +160,7 @@ function applyPreset(preset) {
            endpoint: PROVIDERS[p.provider].endpoint };
 }
 
+// Normalise AI settings, filling provider defaults for missing fields.
 function normalizeSettings(s) {
   s = s || {};
   const provider = PROVIDERS[s.provider] ? s.provider : 'anthropic';
@@ -174,6 +175,7 @@ function normalizeSettings(s) {
   };
 }
 
+// Validation errors for AI settings; empty list means ready to use.
 function validateSettings(s) {
   const n = normalizeSettings(s), errs = [];
   if (!n.model) errs.push('Pick a model name.');
@@ -183,8 +185,10 @@ function validateSettings(s) {
       ', or switch to Ollama to run a model on this computer.');
   return errs;
 }
+// Whether AI settings are complete enough to send a request.
 function isConfigured(s) { return validateSettings(s).length === 0; }
 
+// Join a provider base URL and path suffix without double slashes.
 function joinUrl(base, suffix) {
   if (base.endsWith(suffix)) return base;
   return base + suffix;
@@ -261,6 +265,7 @@ function buildRequest(settings, messages, opts) {
   };
 }
 
+// Extract a human-readable message from a provider error payload.
 function providerMessage(data) {
   if (!data || typeof data !== 'object') return '';
   const e = data.error;
@@ -278,6 +283,7 @@ function geminiText(data) {
     .map(p => p.text).join('');
 }
 
+// Extract reply text from a provider's non-streaming response JSON.
 function parseResponse(provider, data) {
   const msg = providerMessage(data);
   if (msg && !(data && (data.content || data.choices || data.candidates ||
@@ -357,6 +363,7 @@ function createStreamParser(provider) {
   };
 }
 
+// Map a provider HTTP failure to a user-facing error message.
 function mapError(provider, status, detail, settings) {
   const s = settings ? normalizeSettings(settings) : null;
   const name = PROVIDERS[provider] ? PROVIDERS[provider].label : 'the AI provider';
@@ -416,11 +423,13 @@ function extractCode(text) {
 
 // ---- prompt builders (each returns a messages array) ----
 const fence = (lang, body) => '```' + lang + '\n' + body + '\n```';
+// Build the chat prompt messages for a question about the current code.
 function askPrompt(question, code) {
   let c = String(question || '');
   if (code) c += '\n\nCurrent file:\n' + fence('tok', code);
   return [{ role: 'user', content: c }];
 }
+// Build the prompt messages for generating a Tok program from a description.
 function generatePrompt(description, currentCode) {
   let c = 'Write Tok code for this:\n' + String(description || '') +
     '\n\nReply with one complete, runnable Tok program in a single ```tok ' +
@@ -430,6 +439,7 @@ function generatePrompt(description, currentCode) {
     c += '\n\nFor context, the current file is:\n' + fence('tok', currentCode);
   return [{ role: 'user', content: c }];
 }
+// Build the prompt messages for explaining code or a selection.
 function explainPrompt(code, isSelection) {
   return [{ role: 'user', content:
     'Explain this Tok ' + (isSelection ? 'selection' : 'program') +
@@ -437,6 +447,7 @@ function explainPrompt(code, isSelection) {
     'Short paragraphs, no code rewrite unless a line is wrong.\n\n' +
     fence('tok', code) }];
 }
+// Build the prompt messages for fixing a failed run from its error output.
 function fixPrompt(code, error) {
   return [{ role: 'user', content:
     'This Tok program failed in the web IDE with:\n' + String(error || '') +
@@ -445,6 +456,7 @@ function fixPrompt(code, error) {
     'saying what was wrong. Keep the program\'s intent and style.\n\n' +
     fence('tok', code) }];
 }
+// Build the prompt messages for explaining the generated assembly.
 function explainAsmPrompt(code, asm, target) {
   const clipped = String(asm || '').slice(0, 12000);
   return [{ role: 'user', content:
@@ -469,6 +481,7 @@ function applyInsert(current, insertion, start, end) {
            insertStart: start, insertEnd: start + text.length,
            inserted: text, cursor: start + text.length };
 }
+// Describe replacing the whole editor contents with proposed code.
 function applyReplaceAll(current, code) {
   let text = String(code);
   if (!text.endsWith('\n')) text += '\n';

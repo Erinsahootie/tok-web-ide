@@ -11,6 +11,7 @@ class Ret { constructor(v){ this.v=v; } }
 class Brk {}
 class Cont {}
 
+// Tokenise Tok source into {t, v, line} tokens, ending with an eof token.
 function lex(src){
   const toks=[]; let i=0,line=1;
   const push=(t,v)=>toks.push({t,v,line});
@@ -43,14 +44,17 @@ function lex(src){
   toks.push({t:'eof',v:'',line});
   return toks;
 }
+// Token count for the footer display; 0 when the source does not lex.
 function countTokens(src){ try{return lex(src).length-1;}catch(e){return 0;} }
 
 // ---------- parser ----------
+// Parse Tok source into top-level items (functions, types, globals).
 function parse(src){
   const toks=lex(src); let p=0;
   const peek=()=>toks[p], next=()=>toks[p++];
   const expect=(t)=>{const k=next(); if(k.t!==t)throw new TokError(k.line,'expected '+t+' but found '+(k.v||k.t)); return k;};
   const accept=(t)=>{if(peek().t===t){p++;return true;}return false;};
+  // Parse a type name or []slice type at the cursor.
   function parseType(){
     if(accept('[')){expect(']');const et=parseType();
       if(et.startsWith('[]'))throw new TokError(peek().line,'nested slices are not in the subset');
@@ -58,12 +62,14 @@ function parse(src){
     const k=next(); if(k.t!=='id')throw new TokError(k.line,'expected a type, found '+(k.v||k.t));
     return k.v;
   }
+  // Parse a { ... } block into a block node.
   function parseBlock(){
     const open=expect('{'); const body=[];
     while(peek().t!=='}'){ if(peek().t==='eof')throw new TokError(open.line,'missing closing }');
       const s=parseStmt(); if(s)body.push(s); }
     expect('}'); return {k:'block',body,line:open.line};
   }
+  // Parse one statement (ret/if/for/break/continue/decl/assign/expr).
   function parseStmt(){
     const k=peek();
     if(accept(';'))return null;
@@ -94,7 +100,9 @@ function parse(src){
       return {k:'assign',op,target:e,expr:parseExpr(),line:k.line};}
     return {k:'expr',expr:e,line:k.line};
   }
+  // Parse an expression at the lowest precedence level.
   function parseExpr(){return parseOr();}
+  // Parse a left-associative binary-operator chain over a sub-parser.
   function bin(sub,ops){let l=sub();while(ops.includes(peek().t)){const op=next();const r=sub();
     l={k:'bin',op:op.t,l,r,line:op.line};}return l;}
   const parseOr=()=>bin(parseAnd,['||']);
@@ -102,9 +110,11 @@ function parse(src){
   const parseCmp=()=>bin(parseAdd,['==','!=','<','<=','>','>=']);
   const parseAdd=()=>bin(parseMul,['+','-']);
   const parseMul=()=>bin(parseUnary,['*','/','%']);
+  // Parse a unary -/! expression or fall through to postfix.
   function parseUnary(){const k=peek();
     if(k.t==='-'||k.t==='!'){next();return {k:'un',op:k.t,e:parseUnary(),line:k.line};}
     return parsePostfix();}
+  // Parse a primary plus call/index/field postfix chain.
   function parsePostfix(){let e=parsePrimary();
     while(true){
       if(accept('[')){const idx=parseExpr();expect(']');e={k:'index',xs:e,idx,line:e.line};}
@@ -118,6 +128,7 @@ function parse(src){
         expect(')');e={k:'call',name:e.name,args,line:e.line};}
       else break;}
     return e;}
+  // Parse a match expression and its arms.
   function parseMatch(k){
     const scrut=parseExpr();expect('{');const arms=[];
     while(peek().t!=='}'){
@@ -133,6 +144,7 @@ function parse(src){
     }
     expect('}');return {k:'match',scrut,arms,line:k.line};
   }
+  // Parse a literal, name, struct literal, array or parenthesised expression.
   function parsePrimary(){
     if(peek().t==='match')return parseMatch(next());
     if(peek().t==='id'&&toks[p+1].t==='{'&&toks[p+2].t==='id'&&toks[p+3].t===':'){
@@ -187,7 +199,9 @@ function parse(src){
 
 // ---------- checker ----------
 const RANGES={i64:[-(2n**63n),2n**63n-1n],i32:[-(2n**31n),2n**31n-1n],u8:[0n,255n]};
+// Whether a BigInt value fits the named integer type's range.
 function fits(v,t){const r=RANGES[t];return r&&v>=r[0]&&v<=r[1];}
+// Type-check parsed items; returns function/global/type tables or throws TokError.
 function check(items){
   const fns=new Map(),globals=new Map(),types=new Map();
   for(const it of items)if(it.k==='type'){
@@ -198,6 +212,7 @@ function check(items){
       seen.add(m.name);}
     types.set(it.name,it);}
   const isAgg=t=>types.has(t);
+  // Size in bytes of a type, for layout and codegen.
   function sizeOf(t,seen=new Set()){
     if(t==='i64')return 8; if(t==='i32')return 4; if(t==='u8'||t==='bool')return 1;
     if(t.startsWith('[]'))return 16;
@@ -213,6 +228,7 @@ function check(items){
         if(m.type)mx=Math.max(mx,sizeOf(m.type,seen));});
       d.align=8;d.size=Math.ceil((8+mx)/8)*8;}
     seen.delete(t);return d.size;}
+  // Alignment in bytes of a type, for layout and codegen.
   function alignOf(t,seen=new Set()){
     if(t==='i64'||t.startsWith('[]'))return 8; if(t==='i32')return 4;
     if(t==='u8'||t==='bool')return 1;
@@ -224,6 +240,7 @@ function check(items){
       if(!TYPES.has(base)&&!types.has(base))
         throw new TokError(d.line,'unknown type '+base);}
     sizeOf(d.name);}
+  // Validate that a named type exists, or throw at the given line.
   function knownType(t,line){const base=t.startsWith('[]')?t.slice(2):t;
     if(!TYPES.has(base)&&!types.has(base))throw new TokError(line,'unknown type '+base);}
   for(const it of items){
@@ -257,15 +274,20 @@ function check(items){
     if(fn.ret!=='void'&&!alwaysRets(fn.body))
       throw new TokError(fn.line,'function '+fn.name+' can reach its end without ret');}
   return {fns,globals,types};
+  // Whether a block returns on every path (missing-ret check).
   function alwaysRets(b){return b.body.some(s=>s.k==='ret'||(s.k==='if'&&s.els&&alwaysRets(s.then)&&alwaysRets(s.els)));}
+  // Resolve a name in the checker context, or throw an unknown-name error.
   function lookup(ctx,name,line){
     for(let i=ctx.scopes.length-1;i>=0;i--)if(ctx.scopes[i].has(name))return ctx.scopes[i].get(name);
     if(globals.has(name)&&globals.get(name).type)return globals.get(name).type;
     throw new TokError(line,'unknown name '+name);}
+  // Require the enclosing function to carry !io for an I/O builtin.
   function needIo(ctx,line,what){if(!ctx.io)throw new TokError(line,what+' needs !io — add !io to the function signature');}
+  // Type-check every statement in a block.
   function checkBlock(b,ctx,top){
     if(!top)ctx={...ctx,scopes:[...ctx.scopes,new Map()]};
     for(const s of b.body)checkStmt(s,ctx);}
+  // Type-check one statement against the checker context.
   function checkStmt(s,ctx){
     const scope=ctx.scopes[ctx.scopes.length-1];
     switch(s.k){
@@ -295,6 +317,7 @@ function check(items){
         checkBlock(s.body,{...ctx,loop:ctx.loop+1},false);break;}
       case 'break':case 'continue':if(!ctx.loop)throw new TokError(s.line,s.k+' outside a loop');break;
     }}
+  // Type of an expression node, checking operands as it goes.
   function typeOf(e,ctx){
     switch(e.k){
       case 'int':return 'lit';
@@ -401,6 +424,7 @@ function check(items){
       case 'call':return callType(e,ctx);
     }
     throw new TokError(e.line,'bad expression');}
+  // Result type of a call expression, including builtin signatures.
   function callType(e,ctx){
     const n=e.name;
     const argT=()=>e.args.map(a=>typeOf(a,ctx));
@@ -441,6 +465,7 @@ function check(items){
 // ---------- interpreter ----------
 function wrap(v,t){ if(t==='i64')return BigInt.asIntN(64,v);
   if(t==='i32')return BigInt.asIntN(32,v); if(t==='u8')return BigInt.asUintN(8,v); return v; }
+// Interpret Tok source in the page; returns {out, exit, line} for the output pane.
 function run(src,opts={}){
   const items=parse(src); const {fns,types}=check(items);
   let out='',steps=0,arenaUsed=0n; const LIMIT=opts.stepLimit||30000000;
@@ -461,6 +486,7 @@ function run(src,opts={}){
       return {__agg:t,variant:m.name,payload:m.type?zeroValue(m.type):undefined};}
     if(t.startsWith('[]'))return slice([],t.slice(2));
     return t==='bool'?false:0n;};
+  // Evaluate an expression node in an environment (interpreter core).
   function ev(e,env){
     if(++steps>LIMIT)throw new Trap('stopped: step limit in the web IDE (bench-scale loops belong in the native compiler)',e.line);
     switch(e.k){
@@ -506,8 +532,10 @@ function run(src,opts={}){
           case '<':return a<b; case '<=':return a<=b; case '>':return a>b; case '>=':return a>=b;}}
       case 'call':return call(e,env);
     }}
+  // Format a runtime value the way print() displays it.
   function fmt(v,t){ if(t==='[]u8'){let s='';for(let i=0;i<v.len;i++)s+=String.fromCharCode(Number(v.arr[v.off+i]));return s;}
     if(t==='bool')return v?'true':'false'; return String(v); }
+  // Call a Tok function value with arguments in the interpreter.
   function call(e,env){
     const n=e.name;
     if(TYPES.has(n)&&n!=='void')return wrap(ev(e.args[0],env),n);
@@ -541,6 +569,7 @@ function run(src,opts={}){
     try{execBlock(fn.body,[scope],true);}catch(r){if(r instanceof Ret){
       return typeof r.v==='bigint'?wrap(r.v,fn.ret):copyValue(r.v);}throw r;}
     return undefined;}
+  // Assign a value to a variable/index/field target in the interpreter.
   function assign(target,val,env,line){
     val=copyValue(val);
     if(target.k==='var'){for(let i=env.length-1;i>=0;i--)if(env[i].has(target.name)){env[i].set(target.name,val);return;}
@@ -549,9 +578,11 @@ function run(src,opts={}){
     const xs=ev(target.xs,env),i=ev(target.idx,env);
     if(i<0n||i>=BigInt(xs.len))throw new Trap('trap: index out of bounds',line);
     xs.arr[xs.off+Number(i)]=val;}
+  // Execute a block's statements in the interpreter.
   function execBlock(b,env,top){
     if(!top)env=[...env,new Map()];
     for(const s of b.body)exec(s,env);}
+  // Execute one statement in the interpreter.
   function exec(s,env){
     if(++steps>LIMIT)throw new Trap('stopped: step limit in the web IDE (bench-scale loops belong in the native compiler)',s.line);
     switch(s.k){
@@ -598,6 +629,7 @@ function fold(e){ // constant folding for optimised view; never folds a trap
       return {k:'int',v:wrap(v,e.type||'i64'),line:e.line,folded:true};}
     return {...e,l,r};}
   return e;}
+// Generate assembly text for the source/target shown in the #asm pane.
 function codegen(src,target,opt){
   const items=parse(src); const {fns,types}=check(items);
   const rv=target==='riscv';
@@ -609,6 +641,7 @@ function codegen(src,target,opt){
   emit('# Faithful subset mapping generated in the browser; tokc.py output is the reference.');
   emit(rv?'.text':'.intel_syntax noprefix\n.text');
   const A=rv?'a0':'rax', B=rv?'a1':'rdx';
+  // Emit assembly for one expression node (codegen).
   function expr(e,env){
     if(opt)e=fold(e);
     switch(e.k){
@@ -677,6 +710,7 @@ function codegen(src,target,opt){
         e.args.forEach((a,i)=>{expr(a,env);emit(`  # argument ${i+1}`);});
         emit(`  call ${e.name}`);break;}
     }}
+  // Emit assembly for one statement node (codegen).
   function stmt(s,env,ctx){
     comment(s.line);
     switch(s.k){
@@ -724,6 +758,7 @@ function codegen(src,target,opt){
     for(const [id,bytes] of L.strings)emit(id+': .byte '+bytes.join(', '));}
   return L.join('\n')+'\n';
 }
+// List declared functions (name, !io) for the footer badges.
 function functions(src){try{return parse(src).filter(i=>i.k==='fn').map(f=>({name:f.name,io:f.io,line:f.line,ret:f.ret}));}catch(e){return[];}}
 return {lex,parse,check,run,codegen,countTokens,functions,TokError};
 })();

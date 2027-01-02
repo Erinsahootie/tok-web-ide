@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tok IDE</title>
 <style>
-/* Bright & Cool (Erin, 2026-12-21): vibrant blue/indigo/violet/turquoise
+/* Bright & Cool (2026-12-21): vibrant blue/indigo/violet/turquoise
    over cool greys, smooth + swanky. Selected = calm brighter indigo to
    deep violet + soft turquoise edge; hover = vibrant blue/violet. */
 :root{--base:#101014;--panel:#171722;--hover:#232336;--line:#2A2A3C;
@@ -261,6 +261,7 @@ class Ret { constructor(v){ this.v=v; } }
 class Brk {}
 class Cont {}
 
+// Tokenise Tok source into {t, v, line} tokens, ending with an eof token.
 function lex(src){
   const toks=[]; let i=0,line=1;
   const push=(t,v)=>toks.push({t,v,line});
@@ -293,14 +294,17 @@ function lex(src){
   toks.push({t:'eof',v:'',line});
   return toks;
 }
+// Token count for the footer display; 0 when the source does not lex.
 function countTokens(src){ try{return lex(src).length-1;}catch(e){return 0;} }
 
 // ---------- parser ----------
+// Parse Tok source into top-level items (functions, types, globals).
 function parse(src){
   const toks=lex(src); let p=0;
   const peek=()=>toks[p], next=()=>toks[p++];
   const expect=(t)=>{const k=next(); if(k.t!==t)throw new TokError(k.line,'expected '+t+' but found '+(k.v||k.t)); return k;};
   const accept=(t)=>{if(peek().t===t){p++;return true;}return false;};
+  // Parse a type name or []slice type at the cursor.
   function parseType(){
     if(accept('[')){expect(']');const et=parseType();
       if(et.startsWith('[]'))throw new TokError(peek().line,'nested slices are not in the subset');
@@ -308,12 +312,14 @@ function parse(src){
     const k=next(); if(k.t!=='id')throw new TokError(k.line,'expected a type, found '+(k.v||k.t));
     return k.v;
   }
+  // Parse a { ... } block into a block node.
   function parseBlock(){
     const open=expect('{'); const body=[];
     while(peek().t!=='}'){ if(peek().t==='eof')throw new TokError(open.line,'missing closing }');
       const s=parseStmt(); if(s)body.push(s); }
     expect('}'); return {k:'block',body,line:open.line};
   }
+  // Parse one statement (ret/if/for/break/continue/decl/assign/expr).
   function parseStmt(){
     const k=peek();
     if(accept(';'))return null;
@@ -344,7 +350,9 @@ function parse(src){
       return {k:'assign',op,target:e,expr:parseExpr(),line:k.line};}
     return {k:'expr',expr:e,line:k.line};
   }
+  // Parse an expression at the lowest precedence level.
   function parseExpr(){return parseOr();}
+  // Parse a left-associative binary-operator chain over a sub-parser.
   function bin(sub,ops){let l=sub();while(ops.includes(peek().t)){const op=next();const r=sub();
     l={k:'bin',op:op.t,l,r,line:op.line};}return l;}
   const parseOr=()=>bin(parseAnd,['||']);
@@ -352,9 +360,11 @@ function parse(src){
   const parseCmp=()=>bin(parseAdd,['==','!=','<','<=','>','>=']);
   const parseAdd=()=>bin(parseMul,['+','-']);
   const parseMul=()=>bin(parseUnary,['*','/','%']);
+  // Parse a unary -/! expression or fall through to postfix.
   function parseUnary(){const k=peek();
     if(k.t==='-'||k.t==='!'){next();return {k:'un',op:k.t,e:parseUnary(),line:k.line};}
     return parsePostfix();}
+  // Parse a primary plus call/index/field postfix chain.
   function parsePostfix(){let e=parsePrimary();
     while(true){
       if(accept('[')){const idx=parseExpr();expect(']');e={k:'index',xs:e,idx,line:e.line};}
@@ -368,6 +378,7 @@ function parse(src){
         expect(')');e={k:'call',name:e.name,args,line:e.line};}
       else break;}
     return e;}
+  // Parse a match expression and its arms.
   function parseMatch(k){
     const scrut=parseExpr();expect('{');const arms=[];
     while(peek().t!=='}'){
@@ -383,6 +394,7 @@ function parse(src){
     }
     expect('}');return {k:'match',scrut,arms,line:k.line};
   }
+  // Parse a literal, name, struct literal, array or parenthesised expression.
   function parsePrimary(){
     if(peek().t==='match')return parseMatch(next());
     if(peek().t==='id'&&toks[p+1].t==='{'&&toks[p+2].t==='id'&&toks[p+3].t===':'){
@@ -437,7 +449,9 @@ function parse(src){
 
 // ---------- checker ----------
 const RANGES={i64:[-(2n**63n),2n**63n-1n],i32:[-(2n**31n),2n**31n-1n],u8:[0n,255n]};
+// Whether a BigInt value fits the named integer type's range.
 function fits(v,t){const r=RANGES[t];return r&&v>=r[0]&&v<=r[1];}
+// Type-check parsed items; returns function/global/type tables or throws TokError.
 function check(items){
   const fns=new Map(),globals=new Map(),types=new Map();
   for(const it of items)if(it.k==='type'){
@@ -448,6 +462,7 @@ function check(items){
       seen.add(m.name);}
     types.set(it.name,it);}
   const isAgg=t=>types.has(t);
+  // Size in bytes of a type, for layout and codegen.
   function sizeOf(t,seen=new Set()){
     if(t==='i64')return 8; if(t==='i32')return 4; if(t==='u8'||t==='bool')return 1;
     if(t.startsWith('[]'))return 16;
@@ -463,6 +478,7 @@ function check(items){
         if(m.type)mx=Math.max(mx,sizeOf(m.type,seen));});
       d.align=8;d.size=Math.ceil((8+mx)/8)*8;}
     seen.delete(t);return d.size;}
+  // Alignment in bytes of a type, for layout and codegen.
   function alignOf(t,seen=new Set()){
     if(t==='i64'||t.startsWith('[]'))return 8; if(t==='i32')return 4;
     if(t==='u8'||t==='bool')return 1;
@@ -474,6 +490,7 @@ function check(items){
       if(!TYPES.has(base)&&!types.has(base))
         throw new TokError(d.line,'unknown type '+base);}
     sizeOf(d.name);}
+  // Validate that a named type exists, or throw at the given line.
   function knownType(t,line){const base=t.startsWith('[]')?t.slice(2):t;
     if(!TYPES.has(base)&&!types.has(base))throw new TokError(line,'unknown type '+base);}
   for(const it of items){
@@ -507,15 +524,20 @@ function check(items){
     if(fn.ret!=='void'&&!alwaysRets(fn.body))
       throw new TokError(fn.line,'function '+fn.name+' can reach its end without ret');}
   return {fns,globals,types};
+  // Whether a block returns on every path (missing-ret check).
   function alwaysRets(b){return b.body.some(s=>s.k==='ret'||(s.k==='if'&&s.els&&alwaysRets(s.then)&&alwaysRets(s.els)));}
+  // Resolve a name in the checker context, or throw an unknown-name error.
   function lookup(ctx,name,line){
     for(let i=ctx.scopes.length-1;i>=0;i--)if(ctx.scopes[i].has(name))return ctx.scopes[i].get(name);
     if(globals.has(name)&&globals.get(name).type)return globals.get(name).type;
     throw new TokError(line,'unknown name '+name);}
+  // Require the enclosing function to carry !io for an I/O builtin.
   function needIo(ctx,line,what){if(!ctx.io)throw new TokError(line,what+' needs !io — add !io to the function signature');}
+  // Type-check every statement in a block.
   function checkBlock(b,ctx,top){
     if(!top)ctx={...ctx,scopes:[...ctx.scopes,new Map()]};
     for(const s of b.body)checkStmt(s,ctx);}
+  // Type-check one statement against the checker context.
   function checkStmt(s,ctx){
     const scope=ctx.scopes[ctx.scopes.length-1];
     switch(s.k){
@@ -545,6 +567,7 @@ function check(items){
         checkBlock(s.body,{...ctx,loop:ctx.loop+1},false);break;}
       case 'break':case 'continue':if(!ctx.loop)throw new TokError(s.line,s.k+' outside a loop');break;
     }}
+  // Type of an expression node, checking operands as it goes.
   function typeOf(e,ctx){
     switch(e.k){
       case 'int':return 'lit';
@@ -651,6 +674,7 @@ function check(items){
       case 'call':return callType(e,ctx);
     }
     throw new TokError(e.line,'bad expression');}
+  // Result type of a call expression, including builtin signatures.
   function callType(e,ctx){
     const n=e.name;
     const argT=()=>e.args.map(a=>typeOf(a,ctx));
@@ -691,6 +715,7 @@ function check(items){
 // ---------- interpreter ----------
 function wrap(v,t){ if(t==='i64')return BigInt.asIntN(64,v);
   if(t==='i32')return BigInt.asIntN(32,v); if(t==='u8')return BigInt.asUintN(8,v); return v; }
+// Interpret Tok source in the page; returns {out, exit, line} for the output pane.
 function run(src,opts={}){
   const items=parse(src); const {fns,types}=check(items);
   let out='',steps=0,arenaUsed=0n; const LIMIT=opts.stepLimit||30000000;
@@ -711,6 +736,7 @@ function run(src,opts={}){
       return {__agg:t,variant:m.name,payload:m.type?zeroValue(m.type):undefined};}
     if(t.startsWith('[]'))return slice([],t.slice(2));
     return t==='bool'?false:0n;};
+  // Evaluate an expression node in an environment (interpreter core).
   function ev(e,env){
     if(++steps>LIMIT)throw new Trap('stopped: step limit in the web IDE (bench-scale loops belong in the native compiler)',e.line);
     switch(e.k){
@@ -756,8 +782,10 @@ function run(src,opts={}){
           case '<':return a<b; case '<=':return a<=b; case '>':return a>b; case '>=':return a>=b;}}
       case 'call':return call(e,env);
     }}
+  // Format a runtime value the way print() displays it.
   function fmt(v,t){ if(t==='[]u8'){let s='';for(let i=0;i<v.len;i++)s+=String.fromCharCode(Number(v.arr[v.off+i]));return s;}
     if(t==='bool')return v?'true':'false'; return String(v); }
+  // Call a Tok function value with arguments in the interpreter.
   function call(e,env){
     const n=e.name;
     if(TYPES.has(n)&&n!=='void')return wrap(ev(e.args[0],env),n);
@@ -791,6 +819,7 @@ function run(src,opts={}){
     try{execBlock(fn.body,[scope],true);}catch(r){if(r instanceof Ret){
       return typeof r.v==='bigint'?wrap(r.v,fn.ret):copyValue(r.v);}throw r;}
     return undefined;}
+  // Assign a value to a variable/index/field target in the interpreter.
   function assign(target,val,env,line){
     val=copyValue(val);
     if(target.k==='var'){for(let i=env.length-1;i>=0;i--)if(env[i].has(target.name)){env[i].set(target.name,val);return;}
@@ -799,9 +828,11 @@ function run(src,opts={}){
     const xs=ev(target.xs,env),i=ev(target.idx,env);
     if(i<0n||i>=BigInt(xs.len))throw new Trap('trap: index out of bounds',line);
     xs.arr[xs.off+Number(i)]=val;}
+  // Execute a block's statements in the interpreter.
   function execBlock(b,env,top){
     if(!top)env=[...env,new Map()];
     for(const s of b.body)exec(s,env);}
+  // Execute one statement in the interpreter.
   function exec(s,env){
     if(++steps>LIMIT)throw new Trap('stopped: step limit in the web IDE (bench-scale loops belong in the native compiler)',s.line);
     switch(s.k){
@@ -848,6 +879,7 @@ function fold(e){ // constant folding for optimised view; never folds a trap
       return {k:'int',v:wrap(v,e.type||'i64'),line:e.line,folded:true};}
     return {...e,l,r};}
   return e;}
+// Generate assembly text for the source/target shown in the #asm pane.
 function codegen(src,target,opt){
   const items=parse(src); const {fns,types}=check(items);
   const rv=target==='riscv';
@@ -859,6 +891,7 @@ function codegen(src,target,opt){
   emit('# Faithful subset mapping generated in the browser; tokc.py output is the reference.');
   emit(rv?'.text':'.intel_syntax noprefix\n.text');
   const A=rv?'a0':'rax', B=rv?'a1':'rdx';
+  // Emit assembly for one expression node (codegen).
   function expr(e,env){
     if(opt)e=fold(e);
     switch(e.k){
@@ -927,6 +960,7 @@ function codegen(src,target,opt){
         e.args.forEach((a,i)=>{expr(a,env);emit(`  # argument ${i+1}`);});
         emit(`  call ${e.name}`);break;}
     }}
+  // Emit assembly for one statement node (codegen).
   function stmt(s,env,ctx){
     comment(s.line);
     switch(s.k){
@@ -974,6 +1008,7 @@ function codegen(src,target,opt){
     for(const [id,bytes] of L.strings)emit(id+': .byte '+bytes.join(', '));}
   return L.join('\n')+'\n';
 }
+// List declared functions (name, !io) for the footer badges.
 function functions(src){try{return parse(src).filter(i=>i.k==='fn').map(f=>({name:f.name,io:f.io,line:f.line,ret:f.ret}));}catch(e){return[];}}
 return {lex,parse,check,run,codegen,countTokens,functions,TokError};
 })();
@@ -1112,7 +1147,7 @@ const PROVIDERS = {
     model: 'qwen2.5-coder', endpoint: 'http://localhost:11434' },
 };
 
-// Model presets, in the order Erin asked for them. A preset only
+// Model presets, in the specified order. A preset only
 // fills provider + model + endpoint; the model field stays editable
 // and the provider may still reject a model your key cannot use
 // (edit the field to whatever your account offers). IDs checked
@@ -1141,6 +1176,7 @@ function applyPreset(preset) {
            endpoint: PROVIDERS[p.provider].endpoint };
 }
 
+// Normalise AI settings, filling provider defaults for missing fields.
 function normalizeSettings(s) {
   s = s || {};
   const provider = PROVIDERS[s.provider] ? s.provider : 'anthropic';
@@ -1155,6 +1191,7 @@ function normalizeSettings(s) {
   };
 }
 
+// Validation errors for AI settings; empty list means ready to use.
 function validateSettings(s) {
   const n = normalizeSettings(s), errs = [];
   if (!n.model) errs.push('Pick a model name.');
@@ -1164,8 +1201,10 @@ function validateSettings(s) {
       ', or switch to Ollama to run a model on this computer.');
   return errs;
 }
+// Whether AI settings are complete enough to send a request.
 function isConfigured(s) { return validateSettings(s).length === 0; }
 
+// Join a provider base URL and path suffix without double slashes.
 function joinUrl(base, suffix) {
   if (base.endsWith(suffix)) return base;
   return base + suffix;
@@ -1242,6 +1281,7 @@ function buildRequest(settings, messages, opts) {
   };
 }
 
+// Extract a human-readable message from a provider error payload.
 function providerMessage(data) {
   if (!data || typeof data !== 'object') return '';
   const e = data.error;
@@ -1259,6 +1299,7 @@ function geminiText(data) {
     .map(p => p.text).join('');
 }
 
+// Extract reply text from a provider's non-streaming response JSON.
 function parseResponse(provider, data) {
   const msg = providerMessage(data);
   if (msg && !(data && (data.content || data.choices || data.candidates ||
@@ -1338,6 +1379,7 @@ function createStreamParser(provider) {
   };
 }
 
+// Map a provider HTTP failure to a user-facing error message.
 function mapError(provider, status, detail, settings) {
   const s = settings ? normalizeSettings(settings) : null;
   const name = PROVIDERS[provider] ? PROVIDERS[provider].label : 'the AI provider';
@@ -1397,11 +1439,13 @@ function extractCode(text) {
 
 // ---- prompt builders (each returns a messages array) ----
 const fence = (lang, body) => '```' + lang + '\n' + body + '\n```';
+// Build the chat prompt messages for a question about the current code.
 function askPrompt(question, code) {
   let c = String(question || '');
   if (code) c += '\n\nCurrent file:\n' + fence('tok', code);
   return [{ role: 'user', content: c }];
 }
+// Build the prompt messages for generating a Tok program from a description.
 function generatePrompt(description, currentCode) {
   let c = 'Write Tok code for this:\n' + String(description || '') +
     '\n\nReply with one complete, runnable Tok program in a single ```tok ' +
@@ -1411,6 +1455,7 @@ function generatePrompt(description, currentCode) {
     c += '\n\nFor context, the current file is:\n' + fence('tok', currentCode);
   return [{ role: 'user', content: c }];
 }
+// Build the prompt messages for explaining code or a selection.
 function explainPrompt(code, isSelection) {
   return [{ role: 'user', content:
     'Explain this Tok ' + (isSelection ? 'selection' : 'program') +
@@ -1418,6 +1463,7 @@ function explainPrompt(code, isSelection) {
     'Short paragraphs, no code rewrite unless a line is wrong.\n\n' +
     fence('tok', code) }];
 }
+// Build the prompt messages for fixing a failed run from its error output.
 function fixPrompt(code, error) {
   return [{ role: 'user', content:
     'This Tok program failed in the web IDE with:\n' + String(error || '') +
@@ -1426,6 +1472,7 @@ function fixPrompt(code, error) {
     'saying what was wrong. Keep the program\'s intent and style.\n\n' +
     fence('tok', code) }];
 }
+// Build the prompt messages for explaining the generated assembly.
 function explainAsmPrompt(code, asm, target) {
   const clipped = String(asm || '').slice(0, 12000);
   return [{ role: 'user', content:
@@ -1450,6 +1497,7 @@ function applyInsert(current, insertion, start, end) {
            insertStart: start, insertEnd: start + text.length,
            inserted: text, cursor: start + text.length };
 }
+// Describe replacing the whole editor contents with proposed code.
 function applyReplaceAll(current, code) {
   let text = String(code);
   if (!text.endsWith('\n')) text += '\n';
@@ -1573,12 +1621,12 @@ if (typeof module !== 'undefined') module.exports = TokAI;
 //
 // Backend is injected: async ({prefix,suffix,profile}) -> string.
 // The browser has no elf subprocess; candidate backends (local
-// helper, WASM model) are Erin's call -- see GHOST_SEAM.md.
+// helper, WASM model) are a design decision -- see GHOST_SEAM.md.
 // No network, no storage, no DOM in this file.
 'use strict';
 const TokGhost = (() => {
   const DEFAULTS = Object.freeze({
-    enabled: false,          // off until Erin flips it
+    enabled: false,          // off until explicitly enabled
     debounceMs: 250,
     minPrefix: 3,
     profile: 'psm',          // 'psm' | 'l2r-cache' (AJ: opt-in)
@@ -1631,11 +1679,13 @@ const TokGhost = (() => {
       }
     }
     return { settings: s, error: null };
+    // Settings-parse failure result carrying the error message.
     function bad(error) {
       return { settings: Object.assign({}, DEFAULTS), error };
     }
   }
 
+  // Whether ghost text should be suppressed (empty, too long, or echoing code).
   function suppressed(text, maxChars) {
     return !text || text.length > maxChars ||
       !/\S/.test(text) || /<fim_(pre|suf|mid)>/.test(text);
@@ -1788,6 +1838,7 @@ const TokGhost = (() => {
     const stats = { requests: 0, shown: 0, accepted: 0,
                     partial: 0, dismissed: 0, stale: 0,
                     suppressed: 0, errors: 0 };
+    // Clear the current ghost text and its anchor position.
     function invalidate() { ghost = ''; anchor = -1;
                             pending = -1; gen++; }
     return {
@@ -1875,7 +1926,7 @@ if (typeof module !== 'undefined') module.exports = TokGhost;
 
 // Ghost settings UI seam (round AN, 2026-12-22; wired flag-off
 // in round AO, mount in AI settings, GHOST_PLACEMENT flips it
-// to the footer -- placement remains Erin's design call).
+// to the footer -- placement remains a design decision).
 // This is the pure half -- storage adapter, view
 // model, escaped HTML, change application -- so the wiring
 // round is one mount point + one change listener, and every
@@ -1969,6 +2020,7 @@ const TokGhostSettingsUi = (() => {
     return text;
   }
 
+  // View model for the ghost settings controls and status line.
   function viewModel(settings, error, backend) {
     const s = settings;
     return {
@@ -1999,6 +2051,7 @@ const TokGhostSettingsUi = (() => {
     };
   }
 
+  // Escape text for safe insertion into the settings HTML.
   function esc(text) {
     return String(text).replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;',
@@ -2054,6 +2107,7 @@ const TokGhostClient = (() => {
   const DEFAULT_PORT = 8766;
   const DEFAULT_TIMEOUT_MS = 2000;  // native default
 
+  // Build a loopback helper URL from options and a path suffix.
   function loopbackUrl(opts, suffix) {
     opts = opts || {};
     const url = opts.url ||
@@ -2066,11 +2120,13 @@ const TokGhostClient = (() => {
     return url;
   }
 
+  // Fetch implementation to use: injected option, else the global fetch.
   function fetchOf(opts) {
     return (opts && opts.fetchFn) ||
       (typeof fetch !== 'undefined' ? fetch : null);
   }
 
+  // Call the local ghost helper and return its parsed JSON response.
   async function call(opts, suffix, init) {
     const url = loopbackUrl(opts, suffix);
     const fetchFn = fetchOf(opts);
@@ -2138,7 +2194,9 @@ let ghostSession=null,ghostSettings=null; // round AO, flag off
 const sel=$('examples');
 for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
 sel.value='fib';
+// Escape &, < for safe insertion into the highlight/output HTML.
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+// Syntax-highlight editor source into #hl markup (comments, strings, keywords, types).
 function highlight(src){
   return esc(src).replace(/(\/\/[^\n]*)|(&quot;[^&]*?&quot;|"(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)')|\b(fn|ret|if|else|for|in|break|continue|true|false)\b|\b(i64|i32|u8|bool|void)\b|(!io)\b|\b(\d[\d_]*|0x[0-9a-fA-F_]+)\b/g,
    (m,com,str,ch,kw,ty,io,num)=>{
@@ -2150,6 +2208,7 @@ function highlight(src){
      if(num)return '<span class="num">'+num+'</span>';
      return m;});
 }
+// UI: editor/target/opt change - repaint #hl, #gutter, token/function footer and #asm.
 function refresh(){
   const src=code.value;
   hl.innerHTML=ghostHlHtml(src)+'\n';
@@ -2173,6 +2232,7 @@ function refresh(){
   catch(e){asm.textContent='// assembly unavailable until the error is fixed:\n// line '+(e.line||'?')+': '+e.message;}
   syncScroll();
 }
+// UI: #code scroll event - keep #hl and #gutter scroll aligned with the textarea.
 function syncScroll(){hl.scrollTop=code.scrollTop;hl.scrollLeft=code.scrollLeft;gutter.scrollTop=code.scrollTop;}
 code.addEventListener('input',e=>{errLine=0;ghostAfterChange(e&&e.inputType==='insertText'?e.data:null);refresh();});
 code.addEventListener('keyup',e=>{
@@ -2192,11 +2252,13 @@ code.addEventListener('keydown',e=>{
     code.dispatchEvent(new Event('input'));}
   if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();run();}
 });
+// UI: #examples select change - load the chosen example into #code and refresh.
 function load(name){currentName=name+'.tok';code.value=EXAMPLES[name];errLine=0;refresh();
   out.innerHTML='<span class="dim">'+esc(currentName)+' loaded. Press Run.</span>';}
 sel.addEventListener('change',()=>load(sel.value));
 $('target').addEventListener('change',refresh);
 $('opt').addEventListener('change',refresh);
+// UI: #run click / Ctrl+Enter in #code - run the program, show output in #out, mark errors.
 function run(){
   errLine=0;lastError='';$('fixRow').classList.remove('open');
   try{
@@ -2233,10 +2295,12 @@ try{const raw=localStorage.getItem(AI_STORE);if(raw)aiStore=JSON.parse(raw);}cat
 if(!aiStore.byProvider)aiStore.byProvider={};
 let aiCurrent=TokAI.PROVIDERS[aiStore.provider]?aiStore.provider:'anthropic';
 let aiHistory=[],aiProposal=null,aiMode='chat',aiBusy=false,aiAbort=null,aiWelcomed=false;
+// Read the AI settings form fields (#aiModel/#aiEndpoint/#aiKey) as normalised settings.
 function aiFormSettings(){
   return TokAI.normalizeSettings({provider:aiCurrent,model:$('aiModel').value,
     endpoint:$('aiEndpoint').value,apiKey:$('aiKey').value});
 }
+// Fill the AI settings form from saved per-provider settings and update #aiStatus.
 function aiFillForm(){
   const saved=aiStore.byProvider[aiCurrent]||{};
   const s=TokAI.normalizeSettings(Object.assign({provider:aiCurrent},saved));
@@ -2249,11 +2313,13 @@ function aiFillForm(){
     :'Ollama address (/api/chat is added)';
   aiUpdateStatus();
 }
+// UI: AI settings input - validate the form and show readiness in #aiStatus.
 function aiUpdateStatus(){
   const s=aiFormSettings(),errs=TokAI.validateSettings(s);
   $('aiStatus').textContent=errs.length?errs[0]
     :'Ready: '+TokAI.PROVIDERS[s.provider].label+' · '+s.model+' · '+s.endpoint;
 }
+// UI: #aiSaveSettings click - persist AI settings to localStorage and refill the form.
 function aiSaveSettings(){
   const s=aiFormSettings();
   aiStore.provider=aiCurrent;
@@ -2262,10 +2328,12 @@ function aiSaveSettings(){
     aiMsg('err','Settings could not be saved in this browser (localStorage blocked); they apply until you close the page.');}
   aiFillForm();
 }
+// Append a message bubble to the #aiLog panel and scroll it into view.
 function aiMsg(kind,text){
   const d=document.createElement('div');d.className='msg '+kind;d.textContent=text;
   $('aiLog').appendChild(d);$('aiLog').scrollTop=$('aiLog').scrollHeight;return d;
 }
+// UI: #aiBtn/#aiClose click - open or close the #aiPanel drawer (aria-expanded in sync).
 function aiOpen(open){
   $('aiPanel').classList.toggle('open',open);
   $('aiBtn').classList.toggle('on',open);
@@ -2312,6 +2380,7 @@ $('aiSaveSettings').addEventListener('click',()=>{
   aiMsg('sys',TokAI.isConfigured(aiFormSettings())
     ?'Settings saved in this browser. Ready.':'Settings saved, but setup is not complete yet.');
 });
+// Enable/disable AI action buttons and show/hide #aiStop while a request runs.
 function aiSetBusy(busy){
   aiBusy=busy;
   for(const id of ['aiSend','aiGenerate','aiExplain','aiExplainAsm','fixBtn'])
@@ -2319,6 +2388,7 @@ function aiSetBusy(busy){
   $('aiStop').hidden=!busy;
 }
 $('aiStop').addEventListener('click',()=>{if(aiAbort)aiAbort.abort();});
+// Send one AI request, streaming the reply into a new #aiLog bubble; null on failure.
 async function aiAsk(messages,userText){
   const s=aiFormSettings();
   if(!TokAI.isConfigured(s)){
@@ -2342,6 +2412,7 @@ async function aiAsk(messages,userText){
     return null;
   }finally{aiSetBusy(false);aiAbort=null;}
 }
+// Show generated/fixed code in #aiProposal for explicit Insert/Replace/Dismiss.
 function aiShowProposal(mode,codeText){
   aiProposal={mode,code:codeText};
   $('aiProposal').classList.add('open');
@@ -2366,7 +2437,9 @@ function aiShowProposal(mode,codeText){
   }
   $('aiProposal').scrollIntoView({block:'nearest'});
 }
+// Hide the #aiProposal preview and clear the pending proposal.
 function aiHideProposal(){aiProposal=null;$('aiProposal').classList.remove('open');}
+// Apply an accepted edit to #code as one undoable step, then refresh via input event.
 function aiApplyEdit(start,end,text){
   code.focus();code.setSelectionRange(start,end);
   let ok=false;
@@ -2390,6 +2463,7 @@ $('aiReplace').addEventListener('click',()=>{
 });
 $('aiDismiss').addEventListener('click',()=>{
   aiHideProposal();aiMsg('sys','Proposal dismissed; your code is unchanged.');});
+// UI: #aiGenerate click / Send in generate mode - request code, preview it in #aiProposal.
 async function aiGenerate(){
   const desc=$('aiInput').value.trim();
   if(!desc){
@@ -2407,6 +2481,7 @@ async function aiGenerate(){
   if(codeText)aiShowProposal('generate',codeText);
   else aiMsg('err','The reply had no Tok code block to insert. Try describing it again.');
 }
+// UI: #aiSend click / Enter in #aiInput - send a chat question with editor context.
 async function aiChatSend(){
   const q=$('aiInput').value.trim();if(!q)return;
   $('aiInput').value='';
@@ -2452,20 +2527,22 @@ $('fixBtn').addEventListener('click',async()=>{
 // round-AM local helper prototype (loopback only); WASM is
 // priced in GHOST_WASM_PRICING.md, not wired. Placement is
 // reversible: flip GHOST_PLACEMENT to 'footer' and the same
-// mount node moves -- Erin's design call, one word either way.
+// mount node moves -- a design decision, reversible either way.
 const GHOST_PLACEMENT='ai-settings'; // or 'footer'
 // Round AQ: web push spacer prototype, OFF. Flip to true
 // (and pick render=push in ghost settings) to try gutter
 // blanks + textarea scroll spacer + click remap; overlay
-// remains the shipped shape until Erin judges push on web.
+// remains the shipped shape until push rendering is approved for web.
 const GHOST_PUSH_SPACER=false;
 let ghostTimer=null,ghostBackendState='unknown',ghostError=null;
 let ghostSuppressInput=false,ghostInComposition=false;
 let ghostApplyGen=0;
+// Whether a ghost completion is currently shown at the #code cursor.
 function ghostVisible(){
   return !!(ghostSession&&ghostSession.visible(
     code.selectionStart,code.selectionStart!==code.selectionEnd));
 }
+// Push-render spacer model for #hl/#gutter when that prototype is enabled, else null.
 function ghostPushModel(src){
   if(!GHOST_PUSH_SPACER||!ghostVisible()||
      ghostSettings.render!=='push')return null;
@@ -2473,6 +2550,7 @@ function ghostPushModel(src){
     ghostSession.ghost,ghostSettings);
   return m.active?m:null;
 }
+// Highlight HTML for #hl with the ghost completion spliced in, when visible.
 function ghostHlHtml(src){
   if(!ghostVisible())return highlight(src);
   const m=TokGhost.renderModel(src,code.selectionStart,
@@ -2484,6 +2562,7 @@ function ghostHlHtml(src){
     ? '<span class="ghost">'+esc(seg.text)+'</span>'
     : highlight(seg.text)).join('');
 }
+// Render ghost settings controls into #ghostMount (AI settings or footer).
 function ghostRenderSettings(){
   const mount=$('ghostMount');if(!mount)return;
   if(GHOST_PLACEMENT==='footer')
@@ -2499,9 +2578,11 @@ function ghostRenderSettings(){
       :' · push needs web spacer, showing overlay';
   }
 }
+// Cancel any pending ghost-completion debounce timer.
 function ghostStopTimer(){
   if(ghostTimer){clearTimeout(ghostTimer);ghostTimer=null;}
 }
+// Arm the debounce timer that requests a ghost completion after typing pauses.
 function ghostArm(){
   ghostStopTimer();
   if(!ghostSession||!ghostSettings.enabled||ghostInComposition)
@@ -2518,6 +2599,7 @@ function ghostArm(){
     refresh();
   },ghostSettings.debounceMs);
 }
+// UI: #code input/keyup/click - invalidate/re-arm ghost completion after an edit or move.
 function ghostAfterChange(typed){
   if(ghostSuppressInput){ghostSuppressInput=false;return;}
   if(!ghostSession||!ghostSettings.enabled)return;
@@ -2525,12 +2607,14 @@ function ghostAfterChange(typed){
     code.selectionStart!==code.selectionEnd,typed);
   ghostArm();
 }
+// UI: #code compositionstart/end - suspend ghost completion during IME composition.
 function ghostComposing(on){
   ghostInComposition=on;
   if(on){ghostStopTimer();
     if(ghostSession)ghostSession.dismiss();refresh();}
   else ghostAfterChange(null);
 }
+// Insert accepted ghost text into #code as one undoable edit.
 function ghostInsert(text){
   // One browser undo step, same path as AI edits. Suppress the
   // synthetic input event so accept does not invalidate a
@@ -2540,6 +2624,7 @@ function ghostInsert(text){
   ghostSuppressInput=false;
   refresh();
 }
+// UI: #code keydown while ghost shows - Tab accepts, Ctrl+Right word-accepts, Esc dismisses.
 function ghostKeydown(e){
   if(!ghostVisible())return false;
   if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey){
@@ -2593,6 +2678,7 @@ code.addEventListener('mousedown',e=>{
   else code.setSelectionRange(t.offset,t.offset);
   ghostAfterChange(null);refresh();
 });
+// Apply ghost settings: tear down the session, or start one and probe the helper.
 async function ghostApplySettings(settings,error){
   const gen=++ghostApplyGen;
   ghostSettings=settings;ghostError=error;
@@ -2608,6 +2694,7 @@ async function ghostApplySettings(settings,error){
   ghostRenderSettings();
   ghostAfterChange(null);
 }
+// Initialise ghost settings UI (#ghostMount change events) and apply saved settings.
 function ghostInit(){
   const loaded=TokGhostSettingsUi.loadSettings(localStorage);
   ghostSettings=loaded.settings;ghostError=loaded.error;

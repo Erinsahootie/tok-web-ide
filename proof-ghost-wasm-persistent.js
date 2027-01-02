@@ -3,7 +3,7 @@
 // Derives a --lib module by appending export wrappers to
 // ../tok-ai-model/tok_ai_mini_q2.tok in a temp dir -- the q2
 // source itself is NOT modified; moving the wrappers into it
-// is the real build, Erin's call. One instance, pack loaded
+// is the real build, a design decision. One instance, pack loaded
 // once (second load refused), ghost_fim called repeatedly on
 // the same instance with arena reset per call (no growth),
 // output byte-identical to the CLI-shaped module (shape 1)

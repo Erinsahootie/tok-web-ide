@@ -3,12 +3,12 @@
 **Nothing wired, nothing pushed.** `ghost-seam.js` (pure state
 machine + render model, `node test-ghost-seam.js` 35/35) sits
 beside the page; `template.html`/`index.html` are untouched and
-load none of it. This is the wiring plan for when Erin says go,
+load none of it. This is the wiring plan for when the maintainer says go,
 mirroring native rounds AE/AG/AI/AJ/AK so both IDEs behave the
 same: **off by default, PSM + cache 0, cap16, debounce 250 ms,
 min prefix 3, Tab accept / Esc dismiss / Ctrl+Right word only
 while a ghost shows.** Default flip, backend, and render feel
-are Erin's calls.
+are the maintainer's calls.
 
 ## Why the web editor is actually ready for this
 
@@ -35,7 +35,7 @@ library.
    rewrites; same rule as native ghost.conf vs ai.conf).
    Parsed by `TokGhost.parseSettings`: unknown/bad = off +
    status line naming it. A small toggle in the AI panel or
-   footer; exact placement is Erin's design call.
+   footer; exact placement is the maintainer's design call.
 3. **Session glue (~80 lines in template).** On `input`
    (:279) and selection/cursor moves: `session.afterChange`,
    (re)arm one `setTimeout(debounceMs)`; on fire,
@@ -54,7 +54,7 @@ library.
    stub backend first, screenshot-provable like native
    `--demo-ghost-multi`.
 
-## Backend options — Erin picks, none assumed
+## Backend options — the maintainer picks, none assumed
 
 The browser cannot run the Q2 elf subprocess. Options:
 
@@ -88,7 +88,7 @@ Honest push on web needs a synced spacer (e.g. mirroring
 ghost newlines into a hidden textarea layer or switching
 the textarea to a transformed/clipped pair) — real work,
 feel risk. Recommendation: ship overlay (round-AI shape,
-already the seam default), let Erin judge native push vs
+already the seam default), let the maintainer judge native push vs
 overlay first, and only pay the web spacer cost if push
 wins. `renderModel` already reports `ghostRows` so the
 gutter half is priced.
@@ -97,7 +97,7 @@ gutter half is priced.
 
 - IME/composition, mobile keyboards (iPad): ghost must hide
   during composition; Tab may not exist — accept needs a
-  tap target if Erin wants it there.
+  tap target if the maintainer wants it there.
 - Long lines / horizontal scroll: ghost span must not change
   `#hl` scroll width vs textarea (clip like native pane).
 - Undo: verify accept is one Ctrl+Z in real browsers
@@ -105,7 +105,7 @@ gutter half is priced.
   already relies on).
 - Proof: node seam tests (done, 35/35), then a labelled
   stub screenshot in Pluto + a real-backend shot, flag-off
-  page diff empty. On-box/browser feel is Erin's.
+  page diff empty. On-box/browser feel is the maintainer's.
 
 ## Rounds AM+AN (2026-12-22) — helper + settings UI prototyped
 
@@ -137,13 +137,13 @@ flag-off, page untouched, nothing pushed.
   (toggle always live; profile/render disabled while off),
   status text naming off/on+profile+render+backend state,
   escaped HTML with `data-ghost-setting` and no inline
-  handlers. Tests 28/28. Wiring still needs Erin's mount
+  handlers. Tests 28/28. Wiring still needs the maintainer's mount
   placement + one delegated change listener + slice 1/3.
   AN caught a seam bug: a full settings object failed
   strict parse (`maxLines`/`maxChars` unknown) — fixed in
   `ghost-seam.js` with ranges, seam tests still 35/35.
 
-Still Erin's calls: helper vs WASM vs neither, toggle
+Still the maintainer's calls: helper vs WASM vs neither, toggle
 placement, overlay vs push on web, default flip, and when
 any of this gets wired/pushed.
 
@@ -163,7 +163,7 @@ Shipped in 0.4.0; AIO untouched.
   Placement is reversible by design: one `#ghostMount` node
   in AI settings, `GHOST_PLACEMENT='ai-settings'`; flip that
   one word to `'footer'` and the same mount moves to the
-  footer (hint hidden there) — Erin's design call, either
+  footer (hint hidden there) — the maintainer's design call, either
   way is one word, no other code changes. Session glue:
   input/keyup/click re-arm one debounce timer, ghost spliced
   into `#hl` only (never `code.value`), Tab/Esc/Ctrl+Right
@@ -195,9 +195,9 @@ Shipped in 0.4.0; AIO untouched.
   `export fn` + Worker = the real build. Pluto tok-wasm
   `memory.grow` trap ~1 MiB likely blocks WASM ghost there.
   Recommendation: helper first (wired now), WASM only if
-  Erin wants hosted-page ghost with no helper running.
+  The maintainer wants hosted-page ghost with no helper running.
 
-Still Erin's calls: placement (AI settings vs footer),
+Still the maintainer's calls: placement (AI settings vs footer),
 helper vs WASM vs neither, overlay vs push, default flip,
 when any of this pushes.
 
@@ -232,7 +232,7 @@ picked instead. Shipped in 0.4.0; AIO untouched; no training.
   Tests: seam 56/56 (21 new), wiring 32/32 (5 new),
   settings 28, client 13, helper 29, engine 47. Index
   index rebuilt to 139,226 B. Browser feel/screenshot still owed;
-  flipping the flag is Erin's call after judging native
+  flipping the flag is the maintainer's call after judging native
   push vs overlay.
 - **AR WASM persistent-export proof**
   (`proof-ghost-wasm-persistent.js`, 14/14, Node sandbox):
@@ -255,7 +255,7 @@ picked instead. Shipped in 0.4.0; AIO untouched; no training.
   Still unproven: browser + Web Worker glue, hosted-page
   asset loading, Pluto `memory.grow`, any timing.
 
-Still Erin's calls: placement, helper vs WASM vs neither,
+Still the maintainer's calls: placement, helper vs WASM vs neither,
 overlay vs push (and flipping `GHOST_PUSH_SPACER`), default
 flip, when any of this pushes.
 
@@ -296,7 +296,7 @@ Shipped in 0.4.0; AIO untouched; no training; page untouched.
   blob: refused (hosted page only); side cap is 8192 UTF-8
   bytes. Browser/Pluto/CSP (`worker-src`, Blob worker) and
   any timing still unproven. Wiring it behind a backend
-  choice in settings is Erin's call.
+  choice in settings is the maintainer's call.
 - **AT stale /tmp scratch sweep**: inventory first —
   512M tmpfs, 127-131M used, ~382M free, 331→356 entries
   during the round (parallel lanes writing), **nothing
@@ -310,7 +310,7 @@ Shipped in 0.4.0; AIO untouched; no training; page untouched.
   /tmp is not under pressure. My own test temp dirs
   self-clean (verified none left).
 
-Still Erin's calls: placement, helper vs WASM vs neither
+Still the maintainer's calls: placement, helper vs WASM vs neither
 (and wiring AS behind that choice), overlay vs push (and
 flipping `GHOST_PUSH_SPACER`), l2r-cache wrapper parameter,
 default flip, when any of this pushes.

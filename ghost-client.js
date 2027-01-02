@@ -14,6 +14,7 @@ const TokGhostClient = (() => {
   const DEFAULT_PORT = 8766;
   const DEFAULT_TIMEOUT_MS = 2000;  // native default
 
+  // Build a loopback helper URL from options and a path suffix.
   function loopbackUrl(opts, suffix) {
     opts = opts || {};
     const url = opts.url ||
@@ -26,11 +27,13 @@ const TokGhostClient = (() => {
     return url;
   }
 
+  // Fetch implementation to use: injected option, else the global fetch.
   function fetchOf(opts) {
     return (opts && opts.fetchFn) ||
       (typeof fetch !== 'undefined' ? fetch : null);
   }
 
+  // Call the local ghost helper and return its parsed JSON response.
   async function call(opts, suffix, init) {
     const url = loopbackUrl(opts, suffix);
     const fetchFn = fetchOf(opts);

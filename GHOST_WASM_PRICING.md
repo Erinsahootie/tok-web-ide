@@ -5,7 +5,7 @@ taken** (sandbox load1 stayed > 1, so latency numbers would
 not be quiet — same reason the quiet-latency round keeps
 being skipped). Sizes below are measured; speed figures are
 labelled estimates from FLOP arithmetic, not measurements.
-Backend choice (helper vs WASM vs neither) is Erin's.
+Backend choice (helper vs WASM vs neither) is the maintainer's.
 
 ## Measured sizes
 
@@ -101,7 +101,7 @@ measured ≈ free at 1M (tok-ai-model/INT8_PACK.md).
 | per-request cost | native f64 elf spawn | scalar wasm, prefill-bound (est. above) |
 
 Recommendation: keep helper as the first backend (it is
-wired, flag-off, today), and only pay shape-2 WASM if Erin
+wired, flag-off, today), and only pay shape-2 WASM if the maintainer
 wants ghost on the hosted page with no helper running.
 Either way the seam/session/settings from AL/AN/AO do not
 change — backend is injected.
@@ -125,7 +125,7 @@ message protocol, lazy asset fetch/cache, CSP, browser and
 Pluto verdicts, quiet timing. The Tok refactor is now
 "move the proven wrappers into q2", not a redesign.
 
-## Proof owed if Erin picks WASM
+## Proof owed if the maintainer picks WASM
 
 Quiet-machine browser timing (prefill vs decode split),
 greedy-id parity wasm vs elf on fixed prompts, worker
@@ -142,7 +142,7 @@ FS serves only pack bytes, strict init/ghost/stats
 protocol, named timeouts/failures, health/stats never
 spawn. Tested 38/38 in a Node vm against the real derived
 module + pack, incl. seam-session integration. Remaining
-price if Erin picks WASM: wiring behind a settings backend
+price if the maintainer picks WASM: wiring behind a settings backend
 choice, l2r-cache wrapper parameter (AS is psm/cache-0
 only, refused by name otherwise), hosted asset placement +
 CSP/Blob-worker verdicts in real browsers, Pluto

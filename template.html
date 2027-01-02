@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tok IDE</title>
 <style>
-/* Bright & Cool (Erin, 2026-12-21): vibrant blue/indigo/violet/turquoise
+/* Bright & Cool (2026-12-21): vibrant blue/indigo/violet/turquoise
    over cool greys, smooth + swanky. Selected = calm brighter indigo to
    deep violet + soft turquoise edge; hover = vibrant blue/violet. */
 :root{--base:#101014;--panel:#171722;--hover:#232336;--line:#2A2A3C;
@@ -260,7 +260,9 @@ let ghostSession=null,ghostSettings=null; // round AO, flag off
 const sel=$('examples');
 for(const n of Object.keys(EXAMPLES)){const o=document.createElement('option');o.value=n;o.textContent=n;sel.appendChild(o);}
 sel.value='fib';
+// Escape &, < for safe insertion into the highlight/output HTML.
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+// Syntax-highlight editor source into #hl markup (comments, strings, keywords, types).
 function highlight(src){
   return esc(src).replace(/(\/\/[^\n]*)|(&quot;[^&]*?&quot;|"(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)')|\b(fn|ret|if|else|for|in|break|continue|true|false)\b|\b(i64|i32|u8|bool|void)\b|(!io)\b|\b(\d[\d_]*|0x[0-9a-fA-F_]+)\b/g,
    (m,com,str,ch,kw,ty,io,num)=>{
@@ -272,6 +274,7 @@ function highlight(src){
      if(num)return '<span class="num">'+num+'</span>';
      return m;});
 }
+// UI: editor/target/opt change - repaint #hl, #gutter, token/function footer and #asm.
 function refresh(){
   const src=code.value;
   hl.innerHTML=ghostHlHtml(src)+'\n';
@@ -295,6 +298,7 @@ function refresh(){
   catch(e){asm.textContent='// assembly unavailable until the error is fixed:\n// line '+(e.line||'?')+': '+e.message;}
   syncScroll();
 }
+// UI: #code scroll event - keep #hl and #gutter scroll aligned with the textarea.
 function syncScroll(){hl.scrollTop=code.scrollTop;hl.scrollLeft=code.scrollLeft;gutter.scrollTop=code.scrollTop;}
 code.addEventListener('input',e=>{errLine=0;ghostAfterChange(e&&e.inputType==='insertText'?e.data:null);refresh();});
 code.addEventListener('keyup',e=>{
@@ -314,11 +318,13 @@ code.addEventListener('keydown',e=>{
     code.dispatchEvent(new Event('input'));}
   if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();run();}
 });
+// UI: #examples select change - load the chosen example into #code and refresh.
 function load(name){currentName=name+'.tok';code.value=EXAMPLES[name];errLine=0;refresh();
   out.innerHTML='<span class="dim">'+esc(currentName)+' loaded. Press Run.</span>';}
 sel.addEventListener('change',()=>load(sel.value));
 $('target').addEventListener('change',refresh);
 $('opt').addEventListener('change',refresh);
+// UI: #run click / Ctrl+Enter in #code - run the program, show output in #out, mark errors.
 function run(){
   errLine=0;lastError='';$('fixRow').classList.remove('open');
   try{
@@ -355,10 +361,12 @@ try{const raw=localStorage.getItem(AI_STORE);if(raw)aiStore=JSON.parse(raw);}cat
 if(!aiStore.byProvider)aiStore.byProvider={};
 let aiCurrent=TokAI.PROVIDERS[aiStore.provider]?aiStore.provider:'anthropic';
 let aiHistory=[],aiProposal=null,aiMode='chat',aiBusy=false,aiAbort=null,aiWelcomed=false;
+// Read the AI settings form fields (#aiModel/#aiEndpoint/#aiKey) as normalised settings.
 function aiFormSettings(){
   return TokAI.normalizeSettings({provider:aiCurrent,model:$('aiModel').value,
     endpoint:$('aiEndpoint').value,apiKey:$('aiKey').value});
 }
+// Fill the AI settings form from saved per-provider settings and update #aiStatus.
 function aiFillForm(){
   const saved=aiStore.byProvider[aiCurrent]||{};
   const s=TokAI.normalizeSettings(Object.assign({provider:aiCurrent},saved));
@@ -371,11 +379,13 @@ function aiFillForm(){
     :'Ollama address (/api/chat is added)';
   aiUpdateStatus();
 }
+// UI: AI settings input - validate the form and show readiness in #aiStatus.
 function aiUpdateStatus(){
   const s=aiFormSettings(),errs=TokAI.validateSettings(s);
   $('aiStatus').textContent=errs.length?errs[0]
     :'Ready: '+TokAI.PROVIDERS[s.provider].label+' · '+s.model+' · '+s.endpoint;
 }
+// UI: #aiSaveSettings click - persist AI settings to localStorage and refill the form.
 function aiSaveSettings(){
   const s=aiFormSettings();
   aiStore.provider=aiCurrent;
@@ -384,10 +394,12 @@ function aiSaveSettings(){
     aiMsg('err','Settings could not be saved in this browser (localStorage blocked); they apply until you close the page.');}
   aiFillForm();
 }
+// Append a message bubble to the #aiLog panel and scroll it into view.
 function aiMsg(kind,text){
   const d=document.createElement('div');d.className='msg '+kind;d.textContent=text;
   $('aiLog').appendChild(d);$('aiLog').scrollTop=$('aiLog').scrollHeight;return d;
 }
+// UI: #aiBtn/#aiClose click - open or close the #aiPanel drawer (aria-expanded in sync).
 function aiOpen(open){
   $('aiPanel').classList.toggle('open',open);
   $('aiBtn').classList.toggle('on',open);
@@ -434,6 +446,7 @@ $('aiSaveSettings').addEventListener('click',()=>{
   aiMsg('sys',TokAI.isConfigured(aiFormSettings())
     ?'Settings saved in this browser. Ready.':'Settings saved, but setup is not complete yet.');
 });
+// Enable/disable AI action buttons and show/hide #aiStop while a request runs.
 function aiSetBusy(busy){
   aiBusy=busy;
   for(const id of ['aiSend','aiGenerate','aiExplain','aiExplainAsm','fixBtn'])
@@ -441,6 +454,7 @@ function aiSetBusy(busy){
   $('aiStop').hidden=!busy;
 }
 $('aiStop').addEventListener('click',()=>{if(aiAbort)aiAbort.abort();});
+// Send one AI request, streaming the reply into a new #aiLog bubble; null on failure.
 async function aiAsk(messages,userText){
   const s=aiFormSettings();
   if(!TokAI.isConfigured(s)){
@@ -464,6 +478,7 @@ async function aiAsk(messages,userText){
     return null;
   }finally{aiSetBusy(false);aiAbort=null;}
 }
+// Show generated/fixed code in #aiProposal for explicit Insert/Replace/Dismiss.
 function aiShowProposal(mode,codeText){
   aiProposal={mode,code:codeText};
   $('aiProposal').classList.add('open');
@@ -488,7 +503,9 @@ function aiShowProposal(mode,codeText){
   }
   $('aiProposal').scrollIntoView({block:'nearest'});
 }
+// Hide the #aiProposal preview and clear the pending proposal.
 function aiHideProposal(){aiProposal=null;$('aiProposal').classList.remove('open');}
+// Apply an accepted edit to #code as one undoable step, then refresh via input event.
 function aiApplyEdit(start,end,text){
   code.focus();code.setSelectionRange(start,end);
   let ok=false;
@@ -512,6 +529,7 @@ $('aiReplace').addEventListener('click',()=>{
 });
 $('aiDismiss').addEventListener('click',()=>{
   aiHideProposal();aiMsg('sys','Proposal dismissed; your code is unchanged.');});
+// UI: #aiGenerate click / Send in generate mode - request code, preview it in #aiProposal.
 async function aiGenerate(){
   const desc=$('aiInput').value.trim();
   if(!desc){
@@ -529,6 +547,7 @@ async function aiGenerate(){
   if(codeText)aiShowProposal('generate',codeText);
   else aiMsg('err','The reply had no Tok code block to insert. Try describing it again.');
 }
+// UI: #aiSend click / Enter in #aiInput - send a chat question with editor context.
 async function aiChatSend(){
   const q=$('aiInput').value.trim();if(!q)return;
   $('aiInput').value='';
@@ -574,20 +593,22 @@ $('fixBtn').addEventListener('click',async()=>{
 // round-AM local helper prototype (loopback only); WASM is
 // priced in GHOST_WASM_PRICING.md, not wired. Placement is
 // reversible: flip GHOST_PLACEMENT to 'footer' and the same
-// mount node moves -- Erin's design call, one word either way.
+// mount node moves -- a design decision, reversible either way.
 const GHOST_PLACEMENT='ai-settings'; // or 'footer'
 // Round AQ: web push spacer prototype, OFF. Flip to true
 // (and pick render=push in ghost settings) to try gutter
 // blanks + textarea scroll spacer + click remap; overlay
-// remains the shipped shape until Erin judges push on web.
+// remains the shipped shape until push rendering is approved for web.
 const GHOST_PUSH_SPACER=false;
 let ghostTimer=null,ghostBackendState='unknown',ghostError=null;
 let ghostSuppressInput=false,ghostInComposition=false;
 let ghostApplyGen=0;
+// Whether a ghost completion is currently shown at the #code cursor.
 function ghostVisible(){
   return !!(ghostSession&&ghostSession.visible(
     code.selectionStart,code.selectionStart!==code.selectionEnd));
 }
+// Push-render spacer model for #hl/#gutter when that prototype is enabled, else null.
 function ghostPushModel(src){
   if(!GHOST_PUSH_SPACER||!ghostVisible()||
      ghostSettings.render!=='push')return null;
@@ -595,6 +616,7 @@ function ghostPushModel(src){
     ghostSession.ghost,ghostSettings);
   return m.active?m:null;
 }
+// Highlight HTML for #hl with the ghost completion spliced in, when visible.
 function ghostHlHtml(src){
   if(!ghostVisible())return highlight(src);
   const m=TokGhost.renderModel(src,code.selectionStart,
@@ -606,6 +628,7 @@ function ghostHlHtml(src){
     ? '<span class="ghost">'+esc(seg.text)+'</span>'
     : highlight(seg.text)).join('');
 }
+// Render ghost settings controls into #ghostMount (AI settings or footer).
 function ghostRenderSettings(){
   const mount=$('ghostMount');if(!mount)return;
   if(GHOST_PLACEMENT==='footer')
@@ -621,9 +644,11 @@ function ghostRenderSettings(){
       :' · push needs web spacer, showing overlay';
   }
 }
+// Cancel any pending ghost-completion debounce timer.
 function ghostStopTimer(){
   if(ghostTimer){clearTimeout(ghostTimer);ghostTimer=null;}
 }
+// Arm the debounce timer that requests a ghost completion after typing pauses.
 function ghostArm(){
   ghostStopTimer();
   if(!ghostSession||!ghostSettings.enabled||ghostInComposition)
@@ -640,6 +665,7 @@ function ghostArm(){
     refresh();
   },ghostSettings.debounceMs);
 }
+// UI: #code input/keyup/click - invalidate/re-arm ghost completion after an edit or move.
 function ghostAfterChange(typed){
   if(ghostSuppressInput){ghostSuppressInput=false;return;}
   if(!ghostSession||!ghostSettings.enabled)return;
@@ -647,12 +673,14 @@ function ghostAfterChange(typed){
     code.selectionStart!==code.selectionEnd,typed);
   ghostArm();
 }
+// UI: #code compositionstart/end - suspend ghost completion during IME composition.
 function ghostComposing(on){
   ghostInComposition=on;
   if(on){ghostStopTimer();
     if(ghostSession)ghostSession.dismiss();refresh();}
   else ghostAfterChange(null);
 }
+// Insert accepted ghost text into #code as one undoable edit.
 function ghostInsert(text){
   // One browser undo step, same path as AI edits. Suppress the
   // synthetic input event so accept does not invalidate a
@@ -662,6 +690,7 @@ function ghostInsert(text){
   ghostSuppressInput=false;
   refresh();
 }
+// UI: #code keydown while ghost shows - Tab accepts, Ctrl+Right word-accepts, Esc dismisses.
 function ghostKeydown(e){
   if(!ghostVisible())return false;
   if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey){
@@ -715,6 +744,7 @@ code.addEventListener('mousedown',e=>{
   else code.setSelectionRange(t.offset,t.offset);
   ghostAfterChange(null);refresh();
 });
+// Apply ghost settings: tear down the session, or start one and probe the helper.
 async function ghostApplySettings(settings,error){
   const gen=++ghostApplyGen;
   ghostSettings=settings;ghostError=error;
@@ -730,6 +760,7 @@ async function ghostApplySettings(settings,error){
   ghostRenderSettings();
   ghostAfterChange(null);
 }
+// Initialise ghost settings UI (#ghostMount change events) and apply saved settings.
 function ghostInit(){
   const loaded=TokGhostSettingsUi.loadSettings(localStorage);
   ghostSettings=loaded.settings;ghostError=loaded.error;

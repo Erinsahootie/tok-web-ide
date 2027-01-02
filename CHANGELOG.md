@@ -7,7 +7,7 @@ tok-lang `CHANGELOG.md`.
 
 ## 0.4.2 — 2026-12-23
 
-- Licence changed to GPL-3.0-or-later (Erin: keeping stuff open over maximum adoption). See LICENSE.
+- Licence changed to GPL-3.0-or-later (keeping stuff open over maximum adoption). See LICENSE.
 
 ## 0.4.0 — 2026-12-22
 
@@ -64,7 +64,7 @@ tok-lang `CHANGELOG.md`.
   re-exports it) into the page; default **off** — no session,
   timer, or fetch until the user enables ghost (vm-tested).
   One `#ghostMount` in AI settings, `GHOST_PLACEMENT` flips
-  it to the footer in one word (placement Erin's call).
+  it to the footer in one word (placement the maintainer's call).
   Overlay splice into `#hl` only, Tab/Esc/Ctrl+Right only
   while a ghost shows, one-undo accept, IME-safe, helper
   health named in status, push labelled overlay until the
@@ -91,7 +91,7 @@ tok-lang `CHANGELOG.md`.
   ghost returned through the wire. `test-ghost-helper.js`
   29/29 (incl. seam-session integration). AN:
   `ghost-settings-ui.js` — pure settings UI seam, unwired
-  (placement Erin's call): own `tok-ghost-settings-v1`
+  (placement the maintainer's call): own `tok-ghost-settings-v1`
   key (AI blob untouched, tested), corrupt/unknown = off
   + named reason, toggle/profile/render view model
   (profile/render disabled while off), status always names
@@ -101,7 +101,7 @@ tok-lang `CHANGELOG.md`.
   (full settings object did not round-trip strict parse —
   `maxLines`/`maxChars` now accepted with ranges).
   Template/index untouched. Flag off.
-  Backend choice, toggle placement, default flip: Erin's.
+  Backend choice, toggle placement, default flip: the maintainer's.
 - Ghost seam plan + pure module (round AL 2026-12-22):
   `GHOST_SEAM.md` (wiring slices, backend options,
   overlay-vs-push pricing) and `ghost-seam.js` — strict
@@ -110,11 +110,11 @@ tok-lang `CHANGELOG.md`.
   into template/index; page unchanged, nothing loads it.**
   `node test-ghost-seam.js` 35/35.
   Backend (local helper vs WASM) + default flip are
-  Erin's calls.
+  the maintainer's calls.
 
 ## 0.3.1 — 2026-12-21
 
-- Bright & Cool restyle (Erin, 2026-12-21): Vibrant Blue
+- Bright & Cool restyle (2026-12-21): Vibrant Blue
   #0339F8, Vibrant Indigo #3C40C6, Violet #8F00FF, Turquoise
   #40E0D0 over cool greys, replacing the old Pluto greys.
   Gradient header accent, calm indigo→deep-violet selected/
